@@ -18,7 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import __version__
 from .detector import BaseDetector, ClassicalBackscatterDetector, DetectionResult, OnnxBackscatterDetector
@@ -95,7 +95,10 @@ class AutoProtectRequest(BaseModel):
 class DonateRequest(MaskRequest):
     consent_accepted: bool = False
     include_after: bool = False
+    scene_type: str = "unspecified"
     water_type: str = "unspecified"
+    backscatter_type: str = "unspecified"
+    tricky_elements: list[str] = Field(default_factory=list)
     rating: str = "unspecified"
     notes: str = ""
     anonymous: bool = True
@@ -828,7 +831,10 @@ def create_app() -> FastAPI:
             full_mask_u8=full_mask,
             after_rgb=sess.cleaned_rgb,
             include_after=req.include_after and sess.cleaned_rgb is not None,
+            scene_type=req.scene_type,
             water_type=req.water_type,
+            backscatter_type=req.backscatter_type,
+            tricky_elements=req.tricky_elements,
             rating=req.rating,
             detector_name=sess.detection.detector_name,
             had_brush_edits=had_brush,
@@ -846,8 +852,12 @@ def create_app() -> FastAPI:
         before_file: UploadFile = File(...),
         after_file: UploadFile = File(...),
         consent_accepted: bool = Form(False),
+        scene_type: str = Form("unspecified"),
         water_type: str = Form("unspecified"),
+        backscatter_type: str = Form("unspecified"),
+        tricky_elements: str = Form(""),
         cleaned_with: str = Form("other"),
+        only_backscatter_removed: bool = Form(True),
         notes: str = Form(""),
         anonymous: bool = Form(True),
         contributor_name: str = Form(""),
@@ -872,12 +882,17 @@ def create_app() -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Could not decode after image: {exc}")
 
+        tricky_list = [s.strip() for s in tricky_elements.split(",") if s.strip()]
         try:
             bundle = build_external_pair_bundle(
                 before_rgb=before_img.rgb,
                 after_rgb=after_img.rgb,
+                scene_type=scene_type,
                 water_type=water_type,
+                backscatter_type=backscatter_type,
+                tricky_elements=tricky_list,
                 cleaned_with=cleaned_with,
+                only_backscatter_removed=only_backscatter_removed,
                 notes=notes,
                 before_exif_bytes=before_img.exif_bytes,
                 after_exif_bytes=after_img.exif_bytes,

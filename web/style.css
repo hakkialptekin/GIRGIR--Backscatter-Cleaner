@@ -1162,6 +1162,46 @@ details[open] > .lr-sec-head .sec-title::before {
   text-overflow: ellipsis;
 }
 
+/* 1-Click Classification Tag Chips */
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.tag-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.tag-chip input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.tag-chip:has(input:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: #e9f6ff;
+}
+
 .modal-head {
   display: flex;
   align-items: center;

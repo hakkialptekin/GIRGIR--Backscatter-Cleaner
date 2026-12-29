@@ -423,12 +423,15 @@ def test_donation_bundle_strips_exif_and_enforces_consent(monkeypatch):
     with Image.open(io.BytesIO(captured[0][0].before_jpg)) as im:
         assert len(im.getexif()) == 0
 
-    # 2. Credited upload -> keeps owner/copyright & strips GPS/Make + records contributor name
+    # 2. Credited upload -> keeps owner/copyright & strips GPS/Make + records contributor name & structured labels
     r_ok = client.post(
         f"/api/session/{sid}/donate",
         json={
             "consent_accepted": True,
-            "water_type": "wreck",
+            "scene_type": "wreck_cave",
+            "water_type": "green_murky",
+            "backscatter_type": "large_bokeh",
+            "tricky_elements": ["bubbles", "coral_wreck", "bubbles"],
             "rating": "great",
             "anonymous": False,
             "contributor_name": "Hakkı Alp Tekin",
@@ -440,6 +443,10 @@ def test_donation_bundle_strips_exif_and_enforces_consent(monkeypatch):
     assert len(captured) == 2
     up_bundle, up_url = captured[1]
     assert up_url == "https://collector.example/upload"
+    assert up_bundle.meta["labels"]["scene_type"] == "wreck_cave"
+    assert up_bundle.meta["labels"]["water_type"] == "green_murky"
+    assert up_bundle.meta["labels"]["backscatter_type"] == "large_bokeh"
+    assert up_bundle.meta["labels"]["tricky_elements"] == ["bubbles", "coral_wreck"]
     assert up_bundle.meta["contributor"]["anonymous"] is False
     assert up_bundle.meta["contributor"]["display_name"] == "Hakkı Alp Tekin"
     with Image.open(io.BytesIO(up_bundle.before_jpg)) as im:
@@ -727,7 +734,7 @@ def test_external_before_after_donation_flow(tmp_path: Path, monkeypatch):
         with Image.open(io.BytesIO(raw_jpg)) as im:
             assert len(im.getexif()) == 0
 
-    # 2. Credited external upload -> owner/copyright preserved, GPS/Make stripped, name recorded for Thanks
+    # 2. Credited external upload -> owner/copyright preserved, GPS/Make stripped, name & structured labels recorded
     r_up = client.post(
         "/api/donate/external",
         files={
@@ -736,8 +743,12 @@ def test_external_before_after_donation_flow(tmp_path: Path, monkeypatch):
         },
         data={
             "consent_accepted": "true",
-            "water_type": "wreck",
+            "scene_type": "macro",
+            "water_type": "dark_night",
+            "backscatter_type": "fine_silt",
+            "tricky_elements": "spotted_eyes,bubbles",
             "cleaned_with": "bsxt",
+            "only_backscatter_removed": "false",
             "anonymous": "false",
             "contributor_name": "",
             "mode": "upload",
@@ -749,6 +760,11 @@ def test_external_before_after_donation_flow(tmp_path: Path, monkeypatch):
     ext_bundle, ext_url = uploaded_calls[1]
     assert ext_url == "https://collector.example/upload"
     assert ext_bundle.meta["source"] == "external_pair"
+    assert ext_bundle.meta["labels"]["scene_type"] == "macro"
+    assert ext_bundle.meta["labels"]["water_type"] == "dark_night"
+    assert ext_bundle.meta["labels"]["backscatter_type"] == "fine_silt"
+    assert ext_bundle.meta["labels"]["tricky_elements"] == ["spotted_eyes", "bubbles"]
+    assert ext_bundle.meta["labels"]["only_backscatter_removed"] is False
     assert ext_bundle.meta["labels"]["cleaned_with"] == "bsxt"
     assert ext_bundle.meta["contributor"]["anonymous"] is False
     assert ext_bundle.meta["contributor"]["display_name"] == "Diver Photographer"

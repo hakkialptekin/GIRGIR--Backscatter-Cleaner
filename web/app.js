@@ -865,6 +865,20 @@
   });
   $("donate-consent").addEventListener("change", syncDonateButtons);
 
+  function collectTrickyElements(containerId) {
+    const el = $(containerId);
+    if (!el) return [];
+    return [...el.querySelectorAll('input[type="checkbox"]:checked')].map((cb) => cb.value);
+  }
+
+  function clearTrickyElements(containerId) {
+    const el = $(containerId);
+    if (!el) return;
+    el.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+      cb.checked = false;
+    });
+  }
+
   async function submitDonation() {
     if (!state.sessionId || !$("donate-consent").checked || !state.donateUploadConfigured) return;
     $("btn-donate-upload").disabled = true;
@@ -879,7 +893,10 @@
         ...collectMaskPayload(),
         consent_accepted: true,
         include_after: $("donate-include-after").checked && !!state.cleanedImg,
+        scene_type: $("donate-scene").value,
         water_type: $("donate-water").value,
+        backscatter_type: $("donate-backscatter").value,
+        tricky_elements: collectTrickyElements("donate-tricky-chips"),
         rating: $("donate-rating").value,
         notes: $("donate-notes").value,
         anonymous: isAnon,
@@ -1093,8 +1110,12 @@
       fd.append("before_file", state.extBeforeFile);
       fd.append("after_file", state.extAfterFile);
       fd.append("consent_accepted", "true");
+      fd.append("scene_type", $("ext-scene").value);
       fd.append("water_type", $("ext-water").value);
+      fd.append("backscatter_type", $("ext-backscatter").value);
+      fd.append("tricky_elements", collectTrickyElements("ext-tricky-chips").join(","));
       fd.append("cleaned_with", $("ext-tool").value);
+      fd.append("only_backscatter_removed", $("ext-only-backscatter").checked ? "true" : "false");
       fd.append("notes", $("ext-notes").value.trim());
       fd.append("anonymous", isAnon ? "true" : "false");
       fd.append("contributor_name", contribName);
@@ -1131,6 +1152,8 @@
       // Reset picked pair cleanly so user can immediately donate another pair if desired
       setExternalSlot("before", null);
       setExternalSlot("after", null);
+      clearTrickyElements("ext-tricky-chips");
+      $("ext-only-backscatter").checked = true;
       $("ext-notes").value = "";
     } catch (err) {
       fb.textContent = formatErr(err.message);

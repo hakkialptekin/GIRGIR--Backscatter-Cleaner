@@ -64,11 +64,13 @@ def _render_review_preview(
     combo = np.concatenate(panels, axis=1)
     labels = meta.get("labels", {})
     src = meta.get("source", "in_app")
+    tricky = ",".join(labels.get("tricky_elements") or []) or "-"
     info = (
-        f"src={src} | water={labels.get('water_type', '?')} | rating={labels.get('rating', '?')} | "
-        f"cov={labels.get('mask_coverage_pct', '?')}%"
+        f"src={src} | scene={labels.get('scene_type', '?')} | water={labels.get('water_type', '?')} | "
+        f"bs={labels.get('backscatter_type', '?')} | tricky={tricky} | "
+        f"rating={labels.get('rating', '?')} | cov={labels.get('mask_coverage_pct', '?')}%"
     )
-    cv2.putText(combo, info, (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+    cv2.putText(combo, info, (12, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (255, 255, 255), 2, cv2.LINE_AA)
     return combo
 
 

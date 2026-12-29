@@ -21,7 +21,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 import cv2
 import numpy as np
@@ -339,12 +339,31 @@ def _encode_mask_png(mask_u8: np.ndarray, target_w: int, target_h: int) -> bytes
     return buf.tobytes()
 
 
+def _sanitize_tricky_elements(items: Optional[Iterable[str]]) -> list[str]:
+    """Normalize optional hard-negative / tricky scene tags into clean unique slugs."""
+    if not items:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in items:
+        slug = str(raw or "").strip().lower()[:32]
+        if slug and slug not in seen:
+            seen.add(slug)
+            out.append(slug)
+            if len(out) >= 8:
+                break
+    return out
+
+
 def build_donation_bundle(
     before_rgb: np.ndarray,
     full_mask_u8: np.ndarray,
     after_rgb: Optional[np.ndarray] = None,
     include_after: bool = False,
+    scene_type: str = "unspecified",
     water_type: str = "unspecified",
+    backscatter_type: str = "unspecified",
+    tricky_elements: Optional[Iterable[str]] = None,
     rating: str = "unspecified",
     detector_name: str = "classical",
     had_brush_edits: bool = False,
@@ -403,7 +422,10 @@ def build_donation_bundle(
             "includes_after": after_jpg is not None,
         },
         "labels": {
+            "scene_type": scene_type[:32],
             "water_type": water_type[:32],
+            "backscatter_type": backscatter_type[:32],
+            "tricky_elements": _sanitize_tricky_elements(tricky_elements),
             "rating": rating[:32],
             "detector": detector_name[:64],
             "had_brush_edits": bool(had_brush_edits),
@@ -427,8 +449,12 @@ def build_donation_bundle(
 def build_external_pair_bundle(
     before_rgb: np.ndarray,
     after_rgb: np.ndarray,
+    scene_type: str = "unspecified",
     water_type: str = "unspecified",
+    backscatter_type: str = "unspecified",
+    tricky_elements: Optional[Iterable[str]] = None,
     cleaned_with: str = "other",
+    only_backscatter_removed: bool = True,
     notes: str = "",
     max_dim: int = DONATE_MAX_DIM,
     before_exif_bytes: Optional[bytes] = None,
@@ -522,9 +548,13 @@ def build_external_pair_bundle(
             "includes_after": True,
         },
         "labels": {
+            "scene_type": scene_type[:32],
             "water_type": water_type[:32],
+            "backscatter_type": backscatter_type[:32],
+            "tricky_elements": _sanitize_tricky_elements(tricky_elements),
             "rating": "external_clean",
             "cleaned_with": cleaned_with[:32],
+            "only_backscatter_removed": bool(only_backscatter_removed),
             "detector": "external_pair",
             "had_brush_edits": False,
             "used_eyedropper": False,

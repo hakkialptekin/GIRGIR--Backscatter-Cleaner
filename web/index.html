@@ -522,24 +522,54 @@
 
       <div class="modal-grid">
         <div class="field-group">
-          <label class="field-label" for="donate-water" data-i18n="lbl_water_type">Ortam / Su Tipi</label>
+          <label class="field-label" for="donate-scene" data-i18n="lbl_scene_type">Çekim Türü / Özne</label>
+          <select id="donate-scene" class="lr-select">
+            <option value="wide_reef" data-i18n="scene_wide_reef">Geniş Açı — Resif / Mercan</option>
+            <option value="wide_open" data-i18n="scene_wide_open">Geniş Açı — Açık Su / Canlı / Dalgıç</option>
+            <option value="wreck_cave" data-i18n="scene_wreck_cave">Batık / Mağara</option>
+            <option value="macro" data-i18n="scene_macro">Makro / Yakın Çekim</option>
+            <option value="night_blackwater" data-i18n="scene_night_blackwater">Gece / Blackwater</option>
+            <option value="other" data-i18n="scene_other">Diğer</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="donate-water" data-i18n="lbl_water_type">Su / Arka Plan</label>
           <select id="donate-water" class="lr-select">
-            <option value="blue_water" data-i18n="water_blue">Mavi Su / Geniş Açı</option>
-            <option value="green_water" data-i18n="water_green">Yeşil / Bulanık Su</option>
-            <option value="wreck" data-i18n="water_wreck">Batık</option>
-            <option value="coral_macro" data-i18n="water_coral">Mercan / Makro</option>
-            <option value="blackwater" data-i18n="water_blackwater">Blackwater / Gece</option>
-            <option value="other" data-i18n="water_other">Diğer</option>
+            <option value="clear_blue" data-i18n="water_clear_blue">Berrak Mavi Su</option>
+            <option value="green_murky" data-i18n="water_green_murky">Yeşil / Bulanık Su</option>
+            <option value="dark_night" data-i18n="water_dark_night">Karanlık / Gece</option>
+            <option value="bright_sand" data-i18n="water_bright_sand">Parlak Kum / Sığ Su</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="donate-backscatter" data-i18n="lbl_backscatter_type">Partikül (Backscatter) Türü</label>
+          <select id="donate-backscatter" class="lr-select">
+            <option value="fine_silt" data-i18n="bs_fine_silt">İnce Toz / Küçük Noktalar</option>
+            <option value="medium_snow" selected data-i18n="bs_medium_snow">Orta Boyutlu Partikül</option>
+            <option value="large_bokeh" data-i18n="bs_large_bokeh">Büyük Bulanık Lekeler (Bokeh)</option>
+            <option value="mixed_heavy" data-i18n="bs_mixed_heavy">Karışık / Yoğun Partikül</option>
+            <option value="clean_none" data-i18n="bs_clean_none">Temiz Fotoğraf (Partikül Yok)</option>
           </select>
         </div>
         <div class="field-group">
           <label class="field-label" for="donate-rating" data-i18n="lbl_mask_quality">Maske Kalitesi</label>
           <select id="donate-rating" class="lr-select">
-            <option value="great" data-i18n="rate_great">Harika — maske partikülleri doğru seçti</option>
-            <option value="brush_refined" data-i18n="rate_brush">Koru/Ekle fırçasıyla elle düzeltildi</option>
-            <option value="missed_spots" data-i18n="rate_missed">Bazı noktalar gözden kaçtı</option>
-            <option value="false_positives" data-i18n="rate_fp">Yanlış seçilen alanlar oldu</option>
+            <option value="great" data-i18n="rate_great">Çok iyi — partiküller doğru seçildi</option>
+            <option value="brush_refined" data-i18n="rate_brush">Koru / Ekle fırçalarıyla elle düzeltildi</option>
+            <option value="missed_spots" data-i18n="rate_missed">Bazı partiküller gözden kaçtı</option>
+            <option value="false_positives" data-i18n="rate_fp">Yanlış seçilen alanlar vardı</option>
           </select>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <span class="field-label" data-i18n="lbl_tricky_elements">Zorlayıcı Öğeler (İsteğe Bağlı)</span>
+        <div id="donate-tricky-chips" class="tag-chips">
+          <label class="tag-chip"><input type="checkbox" value="bubbles" /><span data-i18n="tricky_bubbles">Kabarcıklar</span></label>
+          <label class="tag-chip"><input type="checkbox" value="spotted_eyes" /><span data-i18n="tricky_spotted_eyes">Balık Gözü / Benekli Desen</span></label>
+          <label class="tag-chip"><input type="checkbox" value="coral_wreck" /><span data-i18n="tricky_coral_wreck">Yoğun Mercan / Batık Dokusu</span></label>
+          <label class="tag-chip"><input type="checkbox" value="sunbeams" /><span data-i18n="tricky_sunbeams">Güneş Işınları</span></label>
+          <label class="tag-chip"><input type="checkbox" value="bright_sand" /><span data-i18n="tricky_bright_sand">Parlak Kum</span></label>
         </div>
       </div>
 
@@ -633,14 +663,33 @@
 
       <div class="modal-grid">
         <div class="field-group">
-          <label class="field-label" for="ext-water" data-i18n="lbl_water_type">Ortam / Su Tipi</label>
+          <label class="field-label" for="ext-scene" data-i18n="lbl_scene_type">Çekim Türü / Özne</label>
+          <select id="ext-scene" class="lr-select">
+            <option value="wide_reef" data-i18n="scene_wide_reef">Geniş Açı — Resif / Mercan</option>
+            <option value="wide_open" data-i18n="scene_wide_open">Geniş Açı — Açık Su / Canlı / Dalgıç</option>
+            <option value="wreck_cave" data-i18n="scene_wreck_cave">Batık / Mağara</option>
+            <option value="macro" data-i18n="scene_macro">Makro / Yakın Çekim</option>
+            <option value="night_blackwater" data-i18n="scene_night_blackwater">Gece / Blackwater</option>
+            <option value="other" data-i18n="scene_other">Diğer</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ext-water" data-i18n="lbl_water_type">Su / Arka Plan</label>
           <select id="ext-water" class="lr-select">
-            <option value="blue_water" data-i18n="water_blue">Mavi Su / Geniş Açı</option>
-            <option value="green_water" data-i18n="water_green">Yeşil / Bulanık Su</option>
-            <option value="wreck" data-i18n="water_wreck">Batık</option>
-            <option value="coral_macro" data-i18n="water_coral">Mercan / Makro</option>
-            <option value="blackwater" data-i18n="water_blackwater">Blackwater / Gece</option>
-            <option value="other" data-i18n="water_other">Diğer</option>
+            <option value="clear_blue" data-i18n="water_clear_blue">Berrak Mavi Su</option>
+            <option value="green_murky" data-i18n="water_green_murky">Yeşil / Bulanık Su</option>
+            <option value="dark_night" data-i18n="water_dark_night">Karanlık / Gece</option>
+            <option value="bright_sand" data-i18n="water_bright_sand">Parlak Kum / Sığ Su</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ext-backscatter" data-i18n="lbl_backscatter_type">Partikül (Backscatter) Türü</label>
+          <select id="ext-backscatter" class="lr-select">
+            <option value="fine_silt" data-i18n="bs_fine_silt">İnce Toz / Küçük Noktalar</option>
+            <option value="medium_snow" selected data-i18n="bs_medium_snow">Orta Boyutlu Partikül</option>
+            <option value="large_bokeh" data-i18n="bs_large_bokeh">Büyük Bulanık Lekeler (Bokeh)</option>
+            <option value="mixed_heavy" data-i18n="bs_mixed_heavy">Karışık / Yoğun Partikül</option>
+            <option value="clean_none" data-i18n="bs_clean_none">Temiz Fotoğraf (Partikül Yok)</option>
           </select>
         </div>
         <div class="field-group">
@@ -651,6 +700,22 @@
             <option value="bsxt" data-i18n="ext_tool_bsxt">Backscatter XTerminator</option>
             <option value="manual_other" data-i18n="ext_tool_other">Diğer Uygulama / Elle</option>
           </select>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input id="ext-only-backscatter" type="checkbox" checked />
+        <span data-i18n="ext_only_backscatter">Yalnızca backscatter temizlendi (aynı renk, parlaklık ve kadraj)</span>
+      </label>
+
+      <div class="field-group">
+        <span class="field-label" data-i18n="lbl_tricky_elements">Zorlayıcı Öğeler (İsteğe Bağlı)</span>
+        <div id="ext-tricky-chips" class="tag-chips">
+          <label class="tag-chip"><input type="checkbox" value="bubbles" /><span data-i18n="tricky_bubbles">Kabarcıklar</span></label>
+          <label class="tag-chip"><input type="checkbox" value="spotted_eyes" /><span data-i18n="tricky_spotted_eyes">Balık Gözü / Benekli Desen</span></label>
+          <label class="tag-chip"><input type="checkbox" value="coral_wreck" /><span data-i18n="tricky_coral_wreck">Yoğun Mercan / Batık Dokusu</span></label>
+          <label class="tag-chip"><input type="checkbox" value="sunbeams" /><span data-i18n="tricky_sunbeams">Güneş Işınları</span></label>
+          <label class="tag-chip"><input type="checkbox" value="bright_sand" /><span data-i18n="tricky_bright_sand">Parlak Kum</span></label>
         </div>
       </div>
 
