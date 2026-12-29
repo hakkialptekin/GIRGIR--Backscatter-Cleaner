@@ -1,0 +1,17 @@
+name = "girgir-collector"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Create this private R2 bucket first:
+#   npx wrangler r2 bucket create girgir-training-data
+[[r2_buckets]]
+binding = "SUBMISSIONS_BUCKET"
+bucket_name = "girgir-training-data"
+
+[vars]
+# Hard free-tier safety valves (keeps Cloudflare R2 permanently at $0/month):
+MAX_UPLOAD_BYTES = "10485760"     # 10 MB hard cap per request
+MAX_BUCKET_BYTES = "8589934592"   # 8 GB total R2 bucket ceiling (2 GB below 10 GB free tier)
+MAX_BUCKET_OBJECTS = "15000"      # Hard cap on total R2 objects
+MAX_DAILY_UPLOADS = "60"          # Max 60 training photo bundles per UTC day
+MAX_DAILY_FEEDBACK = "25"         # Max 25 feedback alerts per UTC day (stops Telegram/Sheet spam)

@@ -1,0 +1,2045 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const t = (key, vars) => window.I18N.t(key, vars);
+
+  const state = {
+    sessionId: null,
+    filename: "",
+    imgW: 0,
+    imgH: 0,
+    prevW: 0,
+    prevH: 0,
+    origImg: null,
+    cleanedImg: null,
+    maskImg: null,
+
+    // Offscreen brush canvases at preview resolution
+    protectCanvas: document.createElement("canvas"),
+    addCanvas: document.createElement("canvas"),
+    history: [],
+
+    // Eyedropper samples [{id, nx, ny, peak_rgb, est_area_px, ...}]
+    samples: [],
+
+    // View mode: 'mask' | 'split' | 'after' | 'before'
+    viewMode: "mask",
+    holdBefore: false,
+
+    // Transform
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    splitPos: 0.5,
+    draggingSplit: false,
+
+    // Interaction
+    tool: "pan", // pan | eyedropper | protect | add | erase
+    spaceHeld: false,
+    isPanning: false,
+    isPainting: false,
+    lastMouseX: 0,
+    lastMouseY: 0,
+    hoverScreenX: null,
+    hoverScreenY: null,
+    lastImgPt: null,
+    brushRadius: 48,
+    maskOpacity: 0.70,
+
+    // Network & jobs
+    maskTimer: null,
+    maskAbort: null,
+    lamaAvailable: false,
+    subjectProtectAvailable: false,
+    autoProtectBusy: false,
+    donateUploadConfigured: false,
+    feedbackRemoteConfigured: false,
+    feedbackFormUrl: "",
+    shareTrainingEnabled: localStorage.getItem("girgir_share_training") !== "false",
+    contribAnonymous: localStorage.getItem("girgir_contrib_anon") !== "false",
+    contribName: localStorage.getItem("girgir_contrib_name") || "",
+    detectedOwner: "",
+    downloadPoll: null,
+    healPoll: null,
+    lastCoveragePct: 0,
+    lastHealSec: null,
+    updateInfo: null,
+
+    // External Before / After ("Support Development") donation pair
+    extBeforeFile: null,
+    extAfterFile: null,
+    extBeforeUrl: null,
+    extAfterUrl: null,
+    extBeforeDims: null,
+    extAfterDims: null,
+    extBusy: false,
+  };
+
+  const canvas = $("main-canvas");
+  const ctx = canvas.getContext("2d");
+  const stage = $("canvas-stage");
+  const viewport = $("viewport");
+  const splitHandle = $("split-handle");
+  const brushCursor = $("brush-cursor");
+
+  const HEAL_STAGE_MAP = {
+    "Preparing mask…": "stage_preparing",
+    "Building full-resolution mask…": "stage_building_mask",
+    "Fast-healing small specks": "stage_fast_small",
+    "Loading LaMa AI model…": "stage_loading_lama",
+    "LaMa AI healing large bokeh": "stage_lama_bokeh",
+    "LaMa AI healing": "stage_lama_all",
+    "Fast Telea healing": "stage_fast_telea",
+  };
+
+  function translateHealStage(stage) {
+    const key = stage ? HEAL_STAGE_MAP[stage] : null;
+    return key ? t(key) : stage || t("busy_healing");
+  }
+
+  function formatErr(msg) {
+    return t("err_prefix", { msg });
+  }
+
+  function setStatus(msg) {
+    $("status-msg").textContent = msg;
+  }
+
+  function setBusy(visible, text = null, { showProgress = false, cancellable = false } = {}) {
+    $("busy-text").textContent = text || t("busy_default");
+    $("busy-overlay").classList.toggle("hidden", !visible);
+    $("heal-progress-wrap").classList.toggle("hidden", !showProgress);
+    $("btn-cancel-heal").classList.toggle("hidden", !cancellable);
+    if (showProgress) {
+      $("heal-progress-fill").style.width = "0%";
+      $("heal-progress-sub").textContent = t("busy_starting");
+    }
+  }
+
+  // ---------- Language Switching ----------
+  $("lang-tr").addEventListener("click", () => window.I18N.setLang("tr"));
+  $("lang-en").addEventListener("click", () => window.I18N.setLang("en"));
+
+  window.addEventListener("bsc:langchange", () => {
+    renderSampleChips();
+    updateCoverageWarning(state.lastCoveragePct);
+    renderUpdateBanner();
+    refreshStatus();
+    if (state.lastHealSec !== null) {
+      $("stat-time").textContent = `${state.lastHealSec}${t("unit_sec")}`;
+    }
+    if (!state.sessionId) {
+      setStatus(t("status_ready"));
+    }
+  });
+
+  // ---------- Auto-Update Check ----------
+  function renderUpdateBanner() {
+    const info = state.updateInfo;
+    const banner = $("update-banner");
+    if (!info || !info.update_available) {
+      banner.classList.add("hidden");
+      return;
+    }
+    banner.classList.remove("hidden");
+    $("update-title").textContent = t("update_title", { version: info.latest_version });
+    $("btn-download-update").href = info.download_url || info.release_url;
+  }
+
+  async function checkForUpdates() {
+    try {
+      const res = await fetch("/api/update/check");
+      if (!res.ok) return;
+      state.updateInfo = await res.json();
+      renderUpdateBanner();
+    } catch {
+      // Offline / unreachable — fail silently
+    }
+  }
+
+  // ---------- View Mode Management ----------
+  function setViewMode(mode) {
+    if ((mode === "split" || mode === "after") && !state.cleanedImg) {
+      mode = "mask";
+    }
+    state.viewMode = mode;
+
+    const hasCleaned = !!state.cleanedImg;
+    $("view-mask").classList.toggle("active", mode === "mask");
+    $("view-split").classList.toggle("active", mode === "split");
+    $("view-after").classList.toggle("active", mode === "after");
+    $("view-before").classList.toggle("active", mode === "before");
+
+    $("view-split").disabled = !hasCleaned;
+    $("view-after").disabled = !hasCleaned;
+    $("view-before").disabled = !state.origImg;
+
+    splitHandle.classList.toggle("hidden", !(mode === "split" && hasCleaned && !state.holdBefore));
+    if (mode === "split" && hasCleaned) {
+      updateSplitHandlePos();
+    }
+    render();
+  }
+
+  $("view-mask").addEventListener("click", () => setViewMode("mask"));
+  $("view-split").addEventListener("click", () => setViewMode("split"));
+  $("view-after").addEventListener("click", () => setViewMode("after"));
+  $("view-before").addEventListener("click", () => setViewMode("before"));
+
+  // ---------- Eyedropper Sample UI ----------
+  function renderSampleChips() {
+    const has = state.samples.length > 0;
+    $("eyedropper-empty").classList.toggle("hidden", has);
+    $("sample-chips").classList.toggle("hidden", !has);
+    $("eyedropper-controls").classList.toggle("hidden", !has);
+    $("btn-clear-samples").classList.toggle("hidden", !has);
+
+    const wrap = $("sample-chips");
+    wrap.innerHTML = "";
+    state.samples.forEach((s, i) => {
+      const chip = document.createElement("span");
+      chip.className = "sample-chip";
+      const [r, g, b] = s.peak_rgb.map((v) => Math.round(v * 255));
+      const dot = document.createElement("span");
+      dot.className = "sample-dot";
+      dot.style.background = `rgb(${r},${g},${b})`;
+
+      const txt = document.createElement("span");
+      txt.textContent = `#${i + 1} · ${s.est_area_px}px`;
+
+      const rm = document.createElement("button");
+      rm.className = "sample-remove";
+      rm.title = t("sample_remove_tip");
+      rm.textContent = "×";
+      rm.addEventListener("click", () => removeSample(s.id));
+
+      chip.append(dot, txt, rm);
+      wrap.appendChild(chip);
+    });
+
+    $("btn-heal").textContent = has ? t("btn_heal_matched") : t("btn_heal");
+  }
+
+  async function addEyedropperSample(nx, ny, exactNoSnap = false) {
+    if (!state.sessionId) return;
+    setStatus(t("status_sampling"));
+    // Tight zoom-aware snap: ~4 screen pixels max, or 0 when Alt is held for exact pixel click
+    const snapRadiusPrev = exactNoSnap
+      ? 0
+      : Math.max(1, Math.min(8, Math.round(4.5 / Math.max(0.25, state.zoom))));
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}/sample`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nx, ny, snap_radius_px: snapRadiusPrev }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_sampling"));
+      }
+      const data = await res.json();
+      state.samples = data.samples || [];
+      renderSampleChips();
+      setViewMode("mask");
+      await requestMaskUpdate();
+      const s = data.sample;
+      setStatus(
+        t("status_sampled", {
+          n: state.samples.length,
+          area: s.est_area_px,
+          contrast: Math.round(s.delta_luma * 100),
+        })
+      );
+    } catch (err) {
+      setStatus(formatErr(err.message));
+    }
+  }
+
+  async function removeSample(sampleId) {
+    if (!state.sessionId) return;
+    const res = await fetch(`/api/session/${state.sessionId}/samples/${encodeURIComponent(sampleId)}`, {
+      method: "DELETE",
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    state.samples = data.samples || [];
+    renderSampleChips();
+    await requestMaskUpdate();
+    setStatus(
+      state.samples.length
+        ? t("status_samples_updated", { n: state.samples.length })
+        : t("status_samples_cleared")
+    );
+  }
+
+  $("btn-clear-samples").addEventListener("click", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!state.sessionId) return;
+    await fetch(`/api/session/${state.sessionId}/samples/clear`, { method: "POST" }).catch(() => {});
+    state.samples = [];
+    renderSampleChips();
+    setViewMode("mask");
+    await requestMaskUpdate();
+    setStatus(t("status_samples_cleared"));
+  });
+
+  $("chk-combine-auto").addEventListener("change", () => scheduleMaskUpdate(20, true));
+
+  // ---------- Status & Model Download ----------
+  async function refreshStatus() {
+    try {
+      const res = await fetch("/api/status");
+      const data = await res.json();
+      state.lamaAvailable = !!data.lama_available;
+      state.subjectProtectAvailable = !!data.subject_protect_available;
+      $("btn-auto-protect").disabled = !state.sessionId || !state.subjectProtectAvailable || state.autoProtectBusy;
+      state.donateUploadConfigured = !!data.donate_upload_configured;
+      state.feedbackRemoteConfigured = !!data.feedback_remote_configured;
+      state.feedbackFormUrl = data.feedback_form_url || "";
+      if (data.app_version) {
+        const verStr = `v${data.app_version}`;
+        $("about-version").textContent = verStr;
+        $("about-version-pill").textContent = verStr;
+      }
+
+      const sel = $("detector-select");
+      const prev = sel.value;
+      sel.innerHTML = "";
+      for (const d of data.detectors || []) {
+        const opt = document.createElement("option");
+        opt.value = d.id;
+        opt.textContent = d.kind === "classical" ? t("det_classical") : d.label;
+        sel.appendChild(opt);
+      }
+      if ([...sel.options].some((o) => o.value === prev)) {
+        sel.value = prev;
+      }
+
+      const banner = $("lama-banner");
+      if (state.lamaAvailable) {
+        banner.classList.add("hidden");
+        if (state.downloadPoll) {
+          clearInterval(state.downloadPoll);
+          state.downloadPoll = null;
+        }
+      } else {
+        banner.classList.remove("hidden");
+        if (data.downloading) {
+          $("download-progress").classList.remove("hidden");
+          $("btn-download-lama").disabled = true;
+          const pct = data.total_bytes > 0 ? Math.min(100, (100 * data.downloaded_bytes) / data.total_bytes) : 0;
+          $("download-fill").style.width = `${pct.toFixed(1)}%`;
+          $("download-label").textContent =
+            data.total_bytes > 0
+              ? `${(data.downloaded_bytes / 1e6).toFixed(1)} / ${(data.total_bytes / 1e6).toFixed(1)} MB (${pct.toFixed(0)}%)`
+              : t("dl_connecting");
+        } else {
+          $("btn-download-lama").disabled = false;
+          if (data.download_error) {
+            $("download-progress").classList.remove("hidden");
+            $("download-label").textContent = formatErr(data.download_error);
+          }
+        }
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  $("btn-download-lama").addEventListener("click", async () => {
+    $("btn-download-lama").disabled = true;
+    $("download-progress").classList.remove("hidden");
+    $("download-label").textContent = t("dl_starting");
+    await fetch("/api/model/download", { method: "POST" });
+    if (!state.downloadPoll) {
+      state.downloadPoll = setInterval(refreshStatus, 600);
+    }
+  });
+
+  // ---------- File Upload ----------
+  async function uploadFile(file) {
+    if (!file) return;
+    setBusy(true, t("busy_loading", { name: file.name }));
+    setStatus(t("status_uploading", { name: file.name }));
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("detector", $("detector-select").value);
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_upload"));
+      }
+      const data = await res.json();
+
+      state.sessionId = data.session_id;
+      state.filename = data.filename;
+      state.detectedOwner = data.detected_owner || "";
+      state.imgW = data.width;
+      state.imgH = data.height;
+      state.prevW = data.preview_width;
+      state.prevH = data.preview_height;
+      state.cleanedImg = null;
+      state.maskImg = null;
+      state.history = [];
+      state.samples = [];
+      renderSampleChips();
+
+      state.protectCanvas.width = state.prevW;
+      state.protectCanvas.height = state.prevH;
+      state.addCanvas.width = state.prevW;
+      state.addCanvas.height = state.prevH;
+      state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+      state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+      $("btn-undo").disabled = true;
+
+      state.origImg = await loadImg(data.original_url);
+
+      $("dropzone").classList.add("hidden");
+      stage.classList.remove("hidden");
+      $("btn-heal").disabled = false;
+      $("btn-auto-protect").disabled = !state.subjectProtectAvailable;
+      $("btn-revert").classList.add("hidden");
+      $("btn-export").disabled = true;
+      $("btn-export-mask").disabled = false;
+      $("btn-open-donate").disabled = false;
+      $("photo-meta").textContent = `${data.width}×${data.height} · ${data.bit_depth}-bit ${data.format}`;
+      state.lastHealSec = null;
+      $("stat-time").textContent = "—";
+
+      resizeCanvas();
+      fitToView();
+      setViewMode("mask");
+      await requestMaskUpdate();
+      setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
+    } catch (err) {
+      alert(err.message);
+      setStatus(formatErr(err.message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function loadImg(url) {
+    return new Promise((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = () => reject(new Error(t("err_img_load")));
+      im.src = url;
+    });
+  }
+
+  $("file-input").addEventListener("change", (e) => {
+    if (e.target.files[0]) uploadFile(e.target.files[0]);
+    e.target.value = "";
+  });
+  $("file-input-center").addEventListener("change", (e) => {
+    if (e.target.files[0]) uploadFile(e.target.files[0]);
+    e.target.value = "";
+  });
+
+  viewport.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    viewport.classList.add("dragover");
+  });
+  viewport.addEventListener("dragleave", () => viewport.classList.remove("dragover"));
+  viewport.addEventListener("drop", (e) => {
+    e.preventDefault();
+    viewport.classList.remove("dragover");
+    if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+  });
+
+  // ---------- Params & Live Mask Fetching ----------
+  function collectMaskPayload() {
+    const hasProtect = canvasHasPixels(state.protectCanvas);
+    const hasAdd = canvasHasPixels(state.addCanvas);
+    return {
+      sensitivity: parseFloat($("sensitivity").value),
+      min_spot_area: parseInt($("min-area").value, 10),
+      max_spot_area: parseInt($("max-area").value, 10),
+      roundness: parseFloat($("roundness").value),
+      max_bg_brightness: parseFloat($("max-bg").value),
+      halo_px: parseInt($("halo-px").value, 10),
+      adaptive_halo: true,
+      protect_mask_b64: hasProtect ? state.protectCanvas.toDataURL("image/png") : null,
+      add_mask_b64: hasAdd ? state.addCanvas.toDataURL("image/png") : null,
+      use_eyedropper: state.samples.length > 0,
+      eyedropper_combine_auto: $("chk-combine-auto").checked,
+      eyedropper_tolerance: parseFloat($("sample-tolerance").value),
+    };
+  }
+
+  function canvasHasPixels(c) {
+    if (!c.width || !c.height) return false;
+    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 10) return true;
+    }
+    return false;
+  }
+
+  function updateCoverageWarning(covPct) {
+    state.lastCoveragePct = covPct;
+    const box = $("coverage-warning");
+    if (covPct >= 8.0) {
+      box.classList.remove("hidden");
+      box.textContent = t("warn_coverage", { pct: covPct.toFixed(1) });
+    } else {
+      box.classList.add("hidden");
+    }
+  }
+
+  function scheduleMaskUpdate(delayMs = 55, switchToMaskView = false) {
+    if (!state.sessionId) return;
+    if (switchToMaskView && state.viewMode !== "mask") {
+      setViewMode("mask");
+    }
+    if (state.maskTimer) clearTimeout(state.maskTimer);
+    state.maskTimer = setTimeout(requestMaskUpdate, delayMs);
+  }
+
+  async function requestMaskUpdate() {
+    if (!state.sessionId) return;
+    if (state.maskAbort) state.maskAbort.abort();
+    state.maskAbort = new AbortController();
+
+    try {
+      const payload = collectMaskPayload();
+      const res = await fetch(`/api/session/${state.sessionId}/mask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: state.maskAbort.signal,
+      });
+      if (!res.ok) return;
+      const spots = res.headers.get("X-Spot-Count") || "0";
+      const cov = parseFloat(res.headers.get("X-Coverage-Pct") || "0");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const im = await loadImg(url);
+      URL.revokeObjectURL(url);
+
+      state.maskImg = im;
+      $("stat-spots").textContent = spots;
+      $("stat-coverage").textContent = `${cov}%`;
+      updateCoverageWarning(cov);
+      render();
+    } catch (err) {
+      if (err.name !== "AbortError") console.error(err);
+    }
+  }
+
+  // ---------- Async Healing with Live Progress & Cancel ----------
+  function stopHealPolling() {
+    if (state.healPoll) {
+      clearInterval(state.healPoll);
+      state.healPoll = null;
+    }
+  }
+
+  $("btn-cancel-heal").addEventListener("click", async () => {
+    if (!state.sessionId) return;
+    $("btn-cancel-heal").disabled = true;
+    $("busy-text").textContent = t("busy_cancelling");
+    await fetch(`/api/session/${state.sessionId}/heal/cancel`, { method: "POST" }).catch(() => {});
+  });
+
+  $("btn-heal").addEventListener("click", async () => {
+    if (!state.sessionId) return;
+
+    if (state.lastCoveragePct >= 15.0) {
+      const ok = confirm(t("confirm_huge_mask", { pct: state.lastCoveragePct.toFixed(1) }));
+      if (!ok) {
+        setViewMode("mask");
+        return;
+      }
+    }
+
+    const method = $("healer-select").value;
+    $("btn-cancel-heal").disabled = false;
+    setBusy(true, t("busy_healing"), { showProgress: true, cancellable: true });
+
+    try {
+      const payload = {
+        ...collectMaskPayload(),
+        method,
+        grain_match: parseInt($("grain-match").value, 10) / 100.0,
+        feather_sigma: 1.4,
+      };
+      const startRes = await fetch(`/api/session/${state.sessionId}/heal/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!startRes.ok) {
+        const err = await startRes.json().catch(() => ({ detail: startRes.statusText }));
+        throw new Error(err.detail || t("err_heal_start"));
+      }
+
+      stopHealPolling();
+      state.healPoll = setInterval(async () => {
+        try {
+          const stRes = await fetch(`/api/session/${state.sessionId}/heal/status`);
+          if (!stRes.ok) return;
+          const st = await stRes.json();
+
+          if (st.state === "running") {
+            $("busy-text").textContent = translateHealStage(st.stage);
+            const pct = st.total > 0 ? Math.min(100, Math.round((100 * st.current) / st.total)) : 8;
+            $("heal-progress-fill").style.width = `${pct}%`;
+            $("heal-progress-sub").textContent =
+              st.total > 0
+                ? t("progress_patch", { cur: st.current, tot: st.total, s: st.elapsed_s })
+                : t("progress_elapsed", { s: st.elapsed_s });
+            return;
+          }
+
+          stopHealPolling();
+          if (st.state === "done" && st.result) {
+            const data = st.result;
+            state.cleanedImg = await loadImg(data.cleaned_url);
+            $("btn-export").disabled = false;
+            $("btn-revert").classList.remove("hidden");
+            $("stat-spots").textContent = data.spots_detected;
+            $("stat-coverage").textContent = `${data.coverage_pct}%`;
+            state.lastHealSec = data.heal_s;
+            $("stat-time").textContent = `${data.heal_s}${t("unit_sec")}`;
+            setViewMode("split");
+            setBusy(false);
+            setStatus(
+              t("status_healed", {
+                spots: data.spots_detected,
+                telea: data.telea_patches,
+                lama: data.lama_patches,
+                s: data.heal_s,
+              })
+            );
+          } else if (st.state === "cancelled") {
+            setBusy(false);
+            setViewMode("mask");
+            setStatus(t("status_cancelled"));
+          } else if (st.state === "error") {
+            setBusy(false);
+            const errMsg = st.error || t("err_heal_failed");
+            alert(errMsg);
+            setStatus(formatErr(errMsg));
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }, 350);
+    } catch (err) {
+      stopHealPolling();
+      setBusy(false);
+      alert(err.message);
+      setStatus(formatErr(err.message));
+    }
+  });
+
+  // ---------- Revert / Discard Heal ----------
+  $("btn-revert").addEventListener("click", async () => {
+    if (!state.sessionId) return;
+    await fetch(`/api/session/${state.sessionId}/revert`, { method: "POST" }).catch(() => {});
+    state.cleanedImg = null;
+    $("btn-export").disabled = true;
+    $("btn-revert").classList.add("hidden");
+    state.lastHealSec = null;
+    $("stat-time").textContent = "—";
+    setViewMode("mask");
+    await requestMaskUpdate();
+    setStatus(t("status_reverted"));
+  });
+
+  // ---------- Export ----------
+  $("btn-export").addEventListener("click", () => {
+    if (!state.sessionId || !state.cleanedImg) return;
+    const fmt = $("export-fmt").value;
+    const exportUrl = `/api/session/${state.sessionId}/export?fmt=${encodeURIComponent(fmt)}&quality=95`;
+    const a = document.createElement("a");
+    a.href = exportUrl;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setStatus(t("status_exporting", { fmt }));
+
+    // If "Share anonymized edit for AI training" toggle is enabled, open the donation popup
+    // so the user can tag scene/quality and send or download the EXIF-scrubbed bundle (or close to skip).
+    if (state.shareTrainingEnabled) {
+      openDonateModal({ precheckConsent: true });
+    }
+  });
+
+  // ---------- First-Launch Notice & Always-Available Consent Toggle ----------
+  function setShareTrainingConsent(enabled, announce = false) {
+    state.shareTrainingEnabled = !!enabled;
+    localStorage.setItem("girgir_share_training", state.shareTrainingEnabled ? "true" : "false");
+    $("chk-share-training").checked = state.shareTrainingEnabled;
+    $("chk-welcome-share").checked = state.shareTrainingEnabled;
+    if (announce) {
+      setStatus(state.shareTrainingEnabled ? t("status_share_on") : t("status_share_off"));
+    }
+  }
+
+  function openWelcomeConsentModal() {
+    $("chk-welcome-share").checked = state.shareTrainingEnabled;
+    $("welcome-consent-modal").classList.remove("hidden");
+  }
+
+  function closeWelcomeConsentModal(acceptedChoice) {
+    setShareTrainingConsent(acceptedChoice, true);
+    localStorage.setItem("girgir_onboarding_seen", "1");
+    $("welcome-consent-modal").classList.add("hidden");
+  }
+
+  $("chk-share-training").addEventListener("change", (e) => {
+    setShareTrainingConsent(e.target.checked, true);
+  });
+
+  $("btn-share-info").addEventListener("click", openWelcomeConsentModal);
+
+  $("btn-welcome-continue").addEventListener("click", () => {
+    closeWelcomeConsentModal($("chk-welcome-share").checked);
+  });
+
+  $("btn-welcome-optout").addEventListener("click", () => {
+    closeWelcomeConsentModal(false);
+  });
+
+  // ---------- In-App Feedback Modal ----------
+  $("btn-open-feedback").addEventListener("click", () => {
+    $("fb-status").classList.add("hidden");
+    const hasPhoto = !!state.sessionId;
+    $("fb-attach-photo").disabled = !hasPhoto;
+    $("fb-attach-photo").checked = false;
+    const formLink = $("fb-form-link");
+    if (state.feedbackFormUrl) {
+      formLink.href = state.feedbackFormUrl;
+      formLink.classList.remove("hidden");
+    } else {
+      formLink.classList.add("hidden");
+    }
+    $("btn-fb-send").disabled = false;
+    $("feedback-modal").classList.remove("hidden");
+    $("fb-message").focus();
+  });
+
+  $("btn-close-feedback").addEventListener("click", () => $("feedback-modal").classList.add("hidden"));
+  $("feedback-modal").addEventListener("click", (e) => {
+    if (e.target === $("feedback-modal")) $("feedback-modal").classList.add("hidden");
+  });
+
+  $("btn-fb-send").addEventListener("click", async () => {
+    const msg = $("fb-message").value.trim();
+    const st = $("fb-status");
+    if (msg.length < 3) {
+      st.classList.remove("hidden");
+      st.textContent = t("fb_err_short");
+      return;
+    }
+
+    $("btn-fb-send").disabled = true;
+    st.classList.remove("hidden");
+    st.textContent = t("fb_sending");
+
+    try {
+      const payload = {
+        ...collectMaskPayload(),
+        session_id: state.sessionId,
+        category: $("fb-category").value,
+        message: msg,
+        contact: $("fb-contact").value.trim(),
+        attach_photo: $("fb-attach-photo").checked && !!state.sessionId,
+        include_diagnostics: $("fb-include-diag").checked,
+        lang: window.I18N.getLang(),
+        healer: $("healer-select").value,
+      };
+      const res = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_feedback"));
+      }
+      const data = await res.json();
+      $("fb-message").value = "";
+      if (data.status === "sent") {
+        st.textContent = t("fb_sent_ok");
+        setStatus(t("fb_sent_ok"));
+      } else if (data.status === "saved_local_offline") {
+        st.textContent = t("fb_saved_offline", { path: data.path });
+      } else {
+        st.textContent = t("fb_saved_local", { path: data.path });
+      }
+    } catch (err) {
+      st.textContent = formatErr(err.message);
+    } finally {
+      $("btn-fb-send").disabled = false;
+    }
+  });
+
+  $("btn-export-mask").addEventListener("click", async () => {
+    if (!state.sessionId) return;
+    setStatus(t("status_exporting_mask"));
+    const res = await fetch(`/api/session/${state.sessionId}/export-mask`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(collectMaskPayload()),
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const stem = state.filename.replace(/\.[^.]+$/, "") || "photo";
+    a.href = url;
+    a.download = `${stem}_mask.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    setStatus(t("status_mask_saved", { name: stem }));
+  });
+
+  // ---------- Opt-In Training Donation Modal ----------
+  function syncAttributionControls(prefix) {
+    const isAnon = $(`${prefix}-anon-yes`).checked;
+    $(`${prefix}-name-wrap`).classList.toggle("hidden", isAnon);
+    state.contribAnonymous = isAnon;
+    localStorage.setItem("girgir_contrib_anon", isAnon ? "true" : "false");
+  }
+
+  function hydrateAttributionControls(prefix, detectedOwner = "") {
+    $(`${prefix}-anon-yes`).checked = state.contribAnonymous;
+    $(`${prefix}-anon-no`).checked = !state.contribAnonymous;
+    const nameInput = $(`${prefix}-contrib-name`);
+    if (!nameInput.value.trim()) {
+      nameInput.value = state.contribName || detectedOwner || "";
+    }
+    syncAttributionControls(prefix);
+  }
+
+  function syncDonateButtons() {
+    const consented = $("donate-consent").checked;
+    $("btn-donate-upload").disabled = !(consented && state.donateUploadConfigured);
+  }
+
+  function openDonateModal({ precheckConsent = false } = {}) {
+    if (!state.sessionId) return;
+    $("donate-consent").checked = !!precheckConsent;
+    $("donate-include-after").disabled = !state.cleanedImg;
+    $("donate-include-after").checked = !!state.cleanedImg;
+    hydrateAttributionControls("donate", state.detectedOwner);
+    const fb = $("donate-feedback");
+    if (!state.donateUploadConfigured) {
+      fb.classList.remove("hidden");
+      fb.textContent = t("donate_no_endpoint");
+    } else {
+      fb.classList.add("hidden");
+    }
+    syncDonateButtons();
+    $("donate-modal").classList.remove("hidden");
+  }
+
+  $("donate-anon-yes").addEventListener("change", () => syncAttributionControls("donate"));
+  $("donate-anon-no").addEventListener("change", () => syncAttributionControls("donate"));
+  $("donate-contrib-name").addEventListener("input", (e) => {
+    state.contribName = e.target.value.trim();
+    localStorage.setItem("girgir_contrib_name", state.contribName);
+  });
+  $("btn-donate-view-thanks").addEventListener("click", () => {
+    $("donate-modal").classList.add("hidden");
+    openAboutModal("thanks");
+  });
+
+  $("btn-open-donate").addEventListener("click", () => {
+    openDonateModal({ precheckConsent: state.shareTrainingEnabled });
+  });
+
+  $("btn-close-donate").addEventListener("click", () => $("donate-modal").classList.add("hidden"));
+  $("donate-modal").addEventListener("click", (e) => {
+    if (e.target === $("donate-modal")) $("donate-modal").classList.add("hidden");
+  });
+  $("donate-consent").addEventListener("change", syncDonateButtons);
+
+  async function submitDonation() {
+    if (!state.sessionId || !$("donate-consent").checked || !state.donateUploadConfigured) return;
+    $("btn-donate-upload").disabled = true;
+    const isAnon = $("donate-anon-yes").checked;
+    const contribName = isAnon ? "" : $("donate-contrib-name").value.trim();
+    const fb = $("donate-feedback");
+    fb.classList.remove("hidden");
+    fb.textContent = isAnon ? t("donate_scrubbing_anon") : t("donate_scrubbing_up");
+
+    try {
+      const payload = {
+        ...collectMaskPayload(),
+        consent_accepted: true,
+        include_after: $("donate-include-after").checked && !!state.cleanedImg,
+        water_type: $("donate-water").value,
+        rating: $("donate-rating").value,
+        notes: $("donate-notes").value,
+        anonymous: isAnon,
+        contributor_name: contribName,
+        mode: "upload",
+      };
+      const res = await fetch(`/api/session/${state.sessionId}/donate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_donate"));
+      }
+
+      const data = await res.json();
+      const msg = isAnon
+        ? t("donate_done_anon", { size: data.size_kb, res: data.resolution })
+        : t("donate_done_upload", { size: data.size_kb, res: data.resolution });
+      fb.textContent = msg;
+      setStatus(msg);
+    } catch (err) {
+      fb.textContent = formatErr(err.message);
+    } finally {
+      syncDonateButtons();
+    }
+  }
+
+  $("btn-donate-upload").addEventListener("click", submitDonation);
+
+  // ---------- External Before / After ("Geliştirmeye Destek Ol") Modal ----------
+  function checkExternalPairMatch() {
+    const warn = $("ext-pair-warn");
+    const b = state.extBeforeDims;
+    const a = state.extAfterDims;
+    if (b && a) {
+      const rb = b.w / Math.max(1, b.h);
+      const ra = a.w / Math.max(1, a.h);
+      const relDiff = Math.abs(rb - ra) / Math.max(rb, ra, 1e-6);
+      if (relDiff > 0.03) {
+        warn.textContent = t("ext_warn_aspect", { bw: b.w, bh: b.h, aw: a.w, ah: a.h });
+        warn.classList.remove("hidden");
+        return false;
+      }
+    }
+    warn.classList.add("hidden");
+    return true;
+  }
+
+  function syncExternalButtons() {
+    const ready =
+      !state.extBusy &&
+      !!state.extBeforeFile &&
+      !!state.extAfterFile &&
+      $("ext-consent").checked &&
+      checkExternalPairMatch();
+    $("btn-ext-upload").disabled = !(ready && state.donateUploadConfigured);
+  }
+
+  function setExternalSlot(slot, file) {
+    const isBefore = slot === "before";
+    const fileKey = isBefore ? "extBeforeFile" : "extAfterFile";
+    const urlKey = isBefore ? "extBeforeUrl" : "extAfterUrl";
+    const dimsKey = isBefore ? "extBeforeDims" : "extAfterDims";
+
+    const dropEl = $(isBefore ? "ext-before-drop" : "ext-after-drop");
+    const thumbEl = $(isBefore ? "ext-before-thumb" : "ext-after-thumb");
+    const phEl = $(isBefore ? "ext-before-placeholder" : "ext-after-placeholder");
+    const infoEl = $(isBefore ? "ext-before-info" : "ext-after-info");
+    const clearBtn = $(isBefore ? "btn-ext-clear-before" : "btn-ext-clear-after");
+    const inputEl = $(isBefore ? "ext-before-input" : "ext-after-input");
+
+    if (state[urlKey]) {
+      URL.revokeObjectURL(state[urlKey]);
+      state[urlKey] = null;
+    }
+    state[fileKey] = file || null;
+    state[dimsKey] = null;
+
+    if (!file) {
+      inputEl.value = "";
+      thumbEl.removeAttribute("src");
+      thumbEl.classList.add("hidden");
+      phEl.classList.remove("hidden");
+      dropEl.classList.remove("has-file");
+      clearBtn.classList.add("hidden");
+      infoEl.textContent = "";
+      syncExternalButtons();
+      return;
+    }
+
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    dropEl.classList.add("has-file");
+    clearBtn.classList.remove("hidden");
+    infoEl.textContent = `${file.name} (${sizeMb} MB)`;
+
+    const isNonPreviewable = /\.(tiff?|jp2|j2k)$/i.test(file.name);
+    if (isNonPreviewable) {
+      thumbEl.removeAttribute("src");
+      thumbEl.classList.add("hidden");
+      phEl.classList.remove("hidden");
+      infoEl.textContent = `${file.name} (${sizeMb} MB) · ${t("ext_tiff_badge")}`;
+      syncExternalButtons();
+      return;
+    }
+
+    const objUrl = URL.createObjectURL(file);
+    state[urlKey] = objUrl;
+    thumbEl.onload = () => {
+      state[dimsKey] = { w: thumbEl.naturalWidth, h: thumbEl.naturalHeight };
+      infoEl.textContent = `${file.name} · ${thumbEl.naturalWidth}×${thumbEl.naturalHeight}`;
+      syncExternalButtons();
+    };
+    thumbEl.onerror = () => {
+      thumbEl.classList.add("hidden");
+      phEl.classList.remove("hidden");
+      syncExternalButtons();
+    };
+    thumbEl.src = objUrl;
+    thumbEl.classList.remove("hidden");
+    phEl.classList.add("hidden");
+    syncExternalButtons();
+  }
+
+  function wireExternalDrop(slot) {
+    const isBefore = slot === "before";
+    const dropEl = $(isBefore ? "ext-before-drop" : "ext-after-drop");
+    const inputEl = $(isBefore ? "ext-before-input" : "ext-after-input");
+    const clearBtn = $(isBefore ? "btn-ext-clear-before" : "btn-ext-clear-after");
+
+    inputEl.addEventListener("change", (e) => {
+      if (e.target.files[0]) setExternalSlot(slot, e.target.files[0]);
+    });
+    clearBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setExternalSlot(slot, null);
+    });
+    dropEl.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropEl.classList.add("dragover");
+    });
+    dropEl.addEventListener("dragleave", (e) => {
+      e.stopPropagation();
+      dropEl.classList.remove("dragover");
+    });
+    dropEl.addEventListener("drop", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dropEl.classList.remove("dragover");
+      if (e.dataTransfer.files[0]) setExternalSlot(slot, e.dataTransfer.files[0]);
+    });
+  }
+
+  wireExternalDrop("before");
+  wireExternalDrop("after");
+
+  $("btn-open-external").addEventListener("click", () => {
+    hydrateAttributionControls("ext", "");
+    const fb = $("ext-feedback");
+    if (!state.donateUploadConfigured) {
+      fb.classList.remove("hidden");
+      fb.textContent = t("donate_no_endpoint");
+    } else {
+      fb.classList.add("hidden");
+    }
+    syncExternalButtons();
+    $("external-modal").classList.remove("hidden");
+  });
+
+  $("ext-anon-yes").addEventListener("change", () => syncAttributionControls("ext"));
+  $("ext-anon-no").addEventListener("change", () => syncAttributionControls("ext"));
+  $("ext-contrib-name").addEventListener("input", (e) => {
+    state.contribName = e.target.value.trim();
+    localStorage.setItem("girgir_contrib_name", state.contribName);
+  });
+  $("btn-ext-view-thanks").addEventListener("click", () => {
+    $("external-modal").classList.add("hidden");
+    openAboutModal("thanks");
+  });
+
+  $("btn-close-external").addEventListener("click", () => $("external-modal").classList.add("hidden"));
+  $("external-modal").addEventListener("click", (e) => {
+    if (e.target === $("external-modal")) $("external-modal").classList.add("hidden");
+  });
+  $("ext-consent").addEventListener("change", syncExternalButtons);
+
+  async function submitExternalDonation() {
+    if (
+      state.extBusy ||
+      !state.extBeforeFile ||
+      !state.extAfterFile ||
+      !$("ext-consent").checked ||
+      !state.donateUploadConfigured
+    ) {
+      return;
+    }
+    state.extBusy = true;
+    syncExternalButtons();
+
+    const isAnon = $("ext-anon-yes").checked;
+    const contribName = isAnon ? "" : $("ext-contrib-name").value.trim();
+    const fb = $("ext-feedback");
+    fb.classList.remove("hidden");
+    fb.textContent = isAnon ? t("ext_processing_anon") : t("ext_processing_up");
+
+    try {
+      const fd = new FormData();
+      fd.append("before_file", state.extBeforeFile);
+      fd.append("after_file", state.extAfterFile);
+      fd.append("consent_accepted", "true");
+      fd.append("water_type", $("ext-water").value);
+      fd.append("cleaned_with", $("ext-tool").value);
+      fd.append("notes", $("ext-notes").value.trim());
+      fd.append("anonymous", isAnon ? "true" : "false");
+      fd.append("contributor_name", contribName);
+      fd.append("mode", "upload");
+
+      const res = await fetch("/api/donate/external", { method: "POST", body: fd });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        const rawDetail = String(err.detail || t("err_upload"));
+        if (rawDetail.startsWith("aspect_mismatch:")) {
+          throw new Error(t("ext_err_aspect"));
+        }
+        if (rawDetail.startsWith("identical_images:")) {
+          throw new Error(t("ext_err_identical"));
+        }
+        throw new Error(rawDetail);
+      }
+
+      const data = await res.json();
+      const msg = isAnon
+        ? t("ext_done_anon", {
+            size: data.size_kb,
+            res: data.resolution,
+            cov: data.mask_coverage_pct,
+          })
+        : t("ext_done_upload", {
+            size: data.size_kb,
+            res: data.resolution,
+            cov: data.mask_coverage_pct,
+          });
+      fb.textContent = msg;
+      setStatus(msg);
+
+      // Reset picked pair cleanly so user can immediately donate another pair if desired
+      setExternalSlot("before", null);
+      setExternalSlot("after", null);
+      $("ext-notes").value = "";
+    } catch (err) {
+      fb.textContent = formatErr(err.message);
+    } finally {
+      state.extBusy = false;
+      syncExternalButtons();
+    }
+  }
+
+  $("btn-ext-upload").addEventListener("click", submitExternalDonation);
+
+  // ---------- About & Thanks Modal ----------
+  async function loadThanksContributors() {
+    const loading = $("thanks-loading");
+    const empty = $("thanks-empty");
+    const listEl = $("thanks-list");
+    loading.classList.remove("hidden");
+    empty.classList.add("hidden");
+    listEl.classList.add("hidden");
+    listEl.innerHTML = "";
+
+    try {
+      const res = await fetch("/api/thanks");
+      const data = await res.json();
+      const items = Array.isArray(data.contributors) ? data.contributors : [];
+      if (!items.length) {
+        empty.classList.remove("hidden");
+        return;
+      }
+      for (const item of items) {
+        const chip = document.createElement("span");
+        chip.className = "thanks-chip";
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = item.name;
+        chip.appendChild(nameSpan);
+        if (item.count && item.count > 1) {
+          const badge = document.createElement("span");
+          badge.className = "thanks-count";
+          badge.textContent = t("thanks_count_badge", { n: item.count });
+          chip.appendChild(badge);
+        }
+        listEl.appendChild(chip);
+      }
+      listEl.classList.remove("hidden");
+    } catch {
+      empty.classList.remove("hidden");
+    } finally {
+      loading.classList.add("hidden");
+    }
+  }
+
+  function setAboutTab(tab) {
+    const isThanks = tab === "thanks";
+    $("tab-about-info").classList.toggle("active", !isThanks);
+    $("tab-about-thanks").classList.toggle("active", isThanks);
+    $("about-panel-info").classList.toggle("hidden", isThanks);
+    $("about-panel-thanks").classList.toggle("hidden", !isThanks);
+    if (isThanks) {
+      loadThanksContributors();
+    }
+  }
+
+  function openAboutModal(initialTab = "info") {
+    setAboutTab(initialTab);
+    $("about-modal").classList.remove("hidden");
+  }
+
+  function closeAboutModal() {
+    $("about-modal").classList.add("hidden");
+  }
+
+  $("tab-about-info").addEventListener("click", () => setAboutTab("info"));
+  $("tab-about-thanks").addEventListener("click", () => setAboutTab("thanks"));
+  $("btn-thanks-refresh").addEventListener("click", loadThanksContributors);
+  $("btn-open-about").addEventListener("click", () => openAboutModal("info"));
+  $("btn-footer-about").addEventListener("click", () => openAboutModal("info"));
+  $("btn-close-about").addEventListener("click", closeAboutModal);
+  $("btn-about-ok").addEventListener("click", closeAboutModal);
+  $("about-modal").addEventListener("click", (e) => {
+    if (e.target === $("about-modal")) closeAboutModal();
+  });
+  $("btn-about-support").addEventListener("click", () => {
+    closeAboutModal();
+    $("btn-open-external").click();
+  });
+  $("btn-about-feedback").addEventListener("click", () => {
+    closeAboutModal();
+    $("btn-open-feedback").click();
+  });
+
+  // ---------- Canvas Rendering & Transforms ----------
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const nextW = Math.max(1, Math.round(rect.width * dpr));
+    const nextH = Math.max(1, Math.round(rect.height * dpr));
+    if (canvas.width !== nextW || canvas.height !== nextH) {
+      canvas.width = nextW;
+      canvas.height = nextH;
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    updateSplitHandlePos();
+    render();
+  }
+
+  window.addEventListener("resize", resizeCanvas);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (state.origImg) resizeCanvas();
+    }).observe(stage);
+  }
+
+  function fitToView() {
+    if (!state.origImg) return;
+    const rect = stage.getBoundingClientRect();
+    const pad = 24;
+    const scale = Math.min((rect.width - pad * 2) / state.prevW, (rect.height - pad * 2) / state.prevH, 1.5);
+    state.zoom = Math.max(0.05, scale);
+    state.panX = (rect.width - state.prevW * state.zoom) / 2;
+    state.panY = (rect.height - state.prevH * state.zoom) / 2;
+    updateZoomLabel();
+    render();
+  }
+
+  function zoomTo100() {
+    if (!state.origImg) return;
+    const rect = stage.getBoundingClientRect();
+    state.zoom = 1.0;
+    state.panX = (rect.width - state.prevW) / 2;
+    state.panY = (rect.height - state.prevH) / 2;
+    updateZoomLabel();
+    render();
+  }
+
+  function updateZoomLabel() {
+    $("zoom-label").textContent = `${Math.round(state.zoom * 100)}%`;
+  }
+
+  function screenToImg(sx, sy) {
+    return {
+      x: (sx - state.panX) / state.zoom,
+      y: (sy - state.panY) / state.zoom,
+    };
+  }
+
+  function imgToScreen(ix, iy) {
+    return {
+      x: state.panX + ix * state.zoom,
+      y: state.panY + iy * state.zoom,
+    };
+  }
+
+  function drawSamplePins() {
+    if (!state.samples.length) return;
+    ctx.save();
+    state.samples.forEach((s, idx) => {
+      const pt = imgToScreen(
+        s.nx * Math.max(1, state.prevW - 1),
+        s.ny * Math.max(1, state.prevH - 1)
+      );
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(8, 13, 20, 0.9)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+
+      ctx.fillStyle = "#0ea5e9";
+      ctx.beginPath();
+      ctx.arc(pt.x + 11, pt.y - 11, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 10px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(idx + 1), pt.x + 11, pt.y - 10.5);
+    });
+    ctx.restore();
+  }
+
+  function render() {
+    const rect = stage.getBoundingClientRect();
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    if (!state.origImg) return;
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = state.zoom < 2.5;
+
+    const drawW = state.prevW * state.zoom;
+    const drawH = state.prevH * state.zoom;
+
+    const effectiveMode = state.holdBefore ? "before" : state.viewMode;
+
+    if (effectiveMode === "split" && state.cleanedImg) {
+      const splitX = rect.width * state.splitPos;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, rect.height);
+      ctx.clip();
+      ctx.drawImage(state.origImg, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(splitX, 0, rect.width - splitX, rect.height);
+      ctx.clip();
+      ctx.drawImage(state.cleanedImg, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+    } else if (effectiveMode === "after" && state.cleanedImg) {
+      ctx.drawImage(state.cleanedImg, state.panX, state.panY, drawW, drawH);
+    } else {
+      ctx.drawImage(state.origImg, state.panX, state.panY, drawW, drawH);
+    }
+
+    if (effectiveMode === "mask") {
+      if (state.maskImg && state.maskOpacity > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = state.maskOpacity;
+        ctx.drawImage(state.maskImg, state.panX, state.panY, drawW, drawH);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha = 0.40;
+      ctx.drawImage(state.addCanvas, state.panX, state.panY, drawW, drawH);
+      ctx.restore();
+
+      drawSamplePins();
+    }
+
+    drawEyedropperLoupe(rect);
+
+    ctx.restore();
+  }
+
+  // ---------- Precision Open-Center Reticle + 5x Magnifying Loupe ----------
+  function drawEyedropperLoupe(rect) {
+    if (
+      state.tool !== "eyedropper" ||
+      state.spaceHeld ||
+      state.isPanning ||
+      !state.origImg ||
+      state.hoverScreenX === null ||
+      state.hoverScreenY === null
+    ) {
+      return;
+    }
+
+    const sx = state.hoverScreenX;
+    const sy = state.hoverScreenY;
+    const pt = screenToImg(sx, sy);
+
+    // 1. Razor-sharp open-center precision reticle right at exact pointer pixel (never covers tiny specks!)
+    ctx.save();
+    const gap = 4.5;
+    const arm = 12;
+    ctx.lineCap = "butt";
+    // Dark outline for contrast on bright spots
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sx - arm, sy); ctx.lineTo(sx - gap, sy);
+    ctx.moveTo(sx + gap, sy); ctx.lineTo(sx + arm, sy);
+    ctx.moveTo(sx, sy - arm); ctx.lineTo(sx, sy - gap);
+    ctx.moveTo(sx, sy + gap); ctx.lineTo(sx, sy + arm);
+    ctx.stroke();
+
+    // Crisp white inner hairlines
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(sx - arm, sy); ctx.lineTo(sx - gap, sy);
+    ctx.moveTo(sx + gap, sy); ctx.lineTo(sx + arm, sy);
+    ctx.moveTo(sx, sy - arm); ctx.lineTo(sx, sy - gap);
+    ctx.moveTo(sx, sy + gap); ctx.lineTo(sx, sy + arm);
+    ctx.stroke();
+
+    // 2. Circular 5x magnifying pixel loupe offset cleanly beside cursor (auto-flips near viewport edges)
+    if (pt.x >= 0 && pt.x <= state.prevW && pt.y >= 0 && pt.y <= state.prevH) {
+      const r = 52;
+      const offset = 74;
+      let lx = sx + offset;
+      let ly = sy - offset;
+      if (lx + r + 8 > rect.width) lx = sx - offset;
+      if (ly - r - 8 < 0) ly = sy + offset;
+
+      // Zoom at least 5x relative to screen (or at least 3.5x native preview pixels)
+      const loupeScale = Math.max(state.zoom * 5.0, 3.5);
+      const srcHalf = r / loupeScale;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(lx, ly, r, 0, Math.PI * 2);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+      ctx.shadowBlur = 14;
+      ctx.fillStyle = "#141414";
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.clip();
+
+      // Draw magnified crisp pixels centered precisely on (pt.x, pt.y)
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        state.origImg,
+        pt.x - srcHalf,
+        pt.y - srcHalf,
+        srcHalf * 2,
+        srcHalf * 2,
+        lx - r,
+        ly - r,
+        r * 2,
+        r * 2
+      );
+
+      // Subtle red mask preview inside loupe too when editing mask
+      if (state.viewMode === "mask" && state.maskImg && state.maskOpacity > 0.01) {
+        ctx.globalAlpha = state.maskOpacity * 0.65;
+        ctx.drawImage(
+          state.maskImg,
+          pt.x - srcHalf,
+          pt.y - srcHalf,
+          srcHalf * 2,
+          srcHalf * 2,
+          lx - r,
+          ly - r,
+          r * 2,
+          r * 2
+        );
+        ctx.globalAlpha = 1.0;
+      }
+
+      // Magnified 1-pixel target box in center of loupe
+      const box = Math.max(4, Math.min(10, loupeScale));
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(lx - box / 2, ly - box / 2, box, box);
+      ctx.strokeStyle = "#4fb3ff";
+      ctx.lineWidth = 1.25;
+      ctx.strokeRect(lx - box / 2, ly - box / 2, box, box);
+
+      ctx.restore();
+
+      // Crisp double rim around loupe
+      ctx.beginPath();
+      ctx.arc(lx, ly, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(lx, ly, r, 0, Math.PI * 2);
+      ctx.strokeStyle = "#4fb3ff";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  // ---------- Split Curtain ----------
+  function updateSplitHandlePos() {
+    const rect = stage.getBoundingClientRect();
+    splitHandle.style.left = `${rect.width * state.splitPos}px`;
+  }
+
+  splitHandle.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    state.draggingSplit = true;
+    splitHandle.setPointerCapture(e.pointerId);
+  });
+
+  splitHandle.addEventListener("pointermove", (e) => {
+    if (!state.draggingSplit) return;
+    const rect = stage.getBoundingClientRect();
+    state.splitPos = Math.max(0.02, Math.min(0.98, (e.clientX - rect.left) / rect.width));
+    updateSplitHandlePos();
+    render();
+  });
+
+  splitHandle.addEventListener("pointerup", () => {
+    state.draggingSplit = false;
+  });
+
+  // ---------- Brush, Eyedropper & Pan/Zoom Interactions ----------
+  function setTool(tool) {
+    state.tool = tool;
+    for (const tName of ["pan", "eyedropper", "protect", "add", "erase"]) {
+      $(`tool-${tName}`).classList.toggle("active", tName === tool);
+    }
+    const isBrush = ["protect", "add", "erase"].includes(tool) && !state.spaceHeld;
+    const isEye = tool === "eyedropper" && !state.spaceHeld;
+    canvas.classList.toggle("painting", isBrush);
+    canvas.classList.toggle("eyedropper", isEye);
+    if (!isBrush) brushCursor.classList.add("hidden");
+
+    if (tool !== "pan" && state.origImg && state.viewMode !== "mask") {
+      setViewMode("mask");
+    }
+  }
+
+  $("tool-pan").addEventListener("click", () => setTool("pan"));
+  $("tool-eyedropper").addEventListener("click", () => setTool("eyedropper"));
+  $("tool-protect").addEventListener("click", () => setTool("protect"));
+  $("tool-add").addEventListener("click", () => setTool("add"));
+  $("tool-erase").addEventListener("click", () => setTool("erase"));
+
+  function pushUndo() {
+    const pCtx = state.protectCanvas.getContext("2d");
+    const aCtx = state.addCanvas.getContext("2d");
+    state.history.push({
+      protect: pCtx.getImageData(0, 0, state.prevW, state.prevH),
+      add: aCtx.getImageData(0, 0, state.prevW, state.prevH),
+    });
+    if (state.history.length > 20) state.history.shift();
+    $("btn-undo").disabled = false;
+  }
+
+  function undo() {
+    if (!state.history.length) return;
+    const snap = state.history.pop();
+    state.protectCanvas.getContext("2d").putImageData(snap.protect, 0, 0);
+    state.addCanvas.getContext("2d").putImageData(snap.add, 0, 0);
+    $("btn-undo").disabled = state.history.length === 0;
+    scheduleMaskUpdate(10, true);
+    render();
+  }
+
+  $("btn-undo").addEventListener("click", undo);
+  $("btn-clear-strokes").addEventListener("click", () => {
+    if (!state.sessionId) return;
+    pushUndo();
+    state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    scheduleMaskUpdate(10, true);
+    render();
+  });
+
+  async function runAutoProtect() {
+    if (!state.sessionId || !state.subjectProtectAvailable || state.autoProtectBusy) return;
+    state.autoProtectBusy = true;
+    $("btn-auto-protect").disabled = true;
+    setStatus(t("status_auto_protecting"));
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}/auto-protect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threshold: 0.5, dilate_px: 2 }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_autoprotect"));
+      }
+      const cov = parseFloat(res.headers.get("X-Subject-Coverage-Pct") || "0");
+      const ms = Math.round(parseFloat(res.headers.get("X-Protect-Ms") || "0"));
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const im = await loadImg(url);
+      URL.revokeObjectURL(url);
+
+      if (cov < 0.2) {
+        setStatus(t("status_auto_protect_empty"));
+        return;
+      }
+
+      pushUndo();
+      const pCtx = state.protectCanvas.getContext("2d");
+      pCtx.save();
+      pCtx.globalCompositeOperation = "source-over";
+      pCtx.drawImage(im, 0, 0, state.prevW, state.prevH);
+      pCtx.restore();
+
+      const aCtx = state.addCanvas.getContext("2d");
+      aCtx.save();
+      aCtx.globalCompositeOperation = "destination-out";
+      aCtx.drawImage(im, 0, 0, state.prevW, state.prevH);
+      aCtx.restore();
+
+      setViewMode("mask");
+      render();
+      await requestMaskUpdate();
+      setStatus(t("status_auto_protected", { pct: cov.toFixed(1), ms }));
+    } catch (err) {
+      setStatus(formatErr(err.message));
+    } finally {
+      state.autoProtectBusy = false;
+      $("btn-auto-protect").disabled = !state.sessionId || !state.subjectProtectAvailable;
+    }
+  }
+
+  $("btn-auto-protect").addEventListener("click", runAutoProtect);
+
+  function paintStroke(p0, p1) {
+    const r = state.brushRadius / state.zoom;
+    const drawOn = (c, color, erase) => {
+      const g = c.getContext("2d");
+      g.save();
+      g.globalCompositeOperation = erase ? "destination-out" : "source-over";
+      g.strokeStyle = color;
+      g.fillStyle = color;
+      g.lineWidth = r * 2;
+      g.lineCap = "round";
+      g.lineJoin = "round";
+      g.beginPath();
+      g.moveTo(p0.x, p0.y);
+      g.lineTo(p1.x, p1.y);
+      g.stroke();
+      g.beginPath();
+      g.arc(p1.x, p1.y, r, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    };
+
+    if (state.tool === "protect") {
+      drawOn(state.protectCanvas, "rgba(52, 211, 153, 1)", false);
+      drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
+    } else if (state.tool === "add") {
+      drawOn(state.addCanvas, "rgba(251, 86, 96, 1)", false);
+      drawOn(state.protectCanvas, "rgba(0,0,0,1)", true);
+    } else if (state.tool === "erase") {
+      drawOn(state.protectCanvas, "rgba(0,0,0,1)", true);
+      drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
+    }
+  }
+
+  function updateBrushCursor(clientX, clientY) {
+    const isBrush = ["protect", "add", "erase"].includes(state.tool) && !state.spaceHeld && state.origImg;
+    if (!isBrush) {
+      brushCursor.classList.add("hidden");
+      return;
+    }
+    const rect = stage.getBoundingClientRect();
+    const d = state.brushRadius * 2;
+    brushCursor.classList.remove("hidden");
+    brushCursor.style.width = `${d}px`;
+    brushCursor.style.height = `${d}px`;
+    brushCursor.style.left = `${clientX - rect.left}px`;
+    brushCursor.style.top = `${clientY - rect.top}px`;
+    brushCursor.style.borderColor =
+      state.tool === "protect" ? "#34d399" : state.tool === "add" ? "#fb5660" : "#ffffff";
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!state.origImg) return;
+    canvas.setPointerCapture(e.pointerId);
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+
+    if (state.tool === "pan" || state.spaceHeld || e.button === 1) {
+      state.isPanning = true;
+      state.lastMouseX = e.clientX;
+      state.lastMouseY = e.clientY;
+      canvas.classList.add("panning");
+      return;
+    }
+
+    if (e.button === 0 && state.tool === "eyedropper") {
+      const pt = screenToImg(sx, sy);
+      if (pt.x >= 0 && pt.x <= state.prevW && pt.y >= 0 && pt.y <= state.prevH) {
+        const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, state.prevW - 1)));
+        const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, state.prevH - 1)));
+        addEyedropperSample(nx, ny, e.altKey);
+      }
+      return;
+    }
+
+    if (e.button === 0) {
+      if (state.viewMode !== "mask") setViewMode("mask");
+      pushUndo();
+      state.isPainting = true;
+      const pt = screenToImg(sx, sy);
+      state.lastImgPt = pt;
+      paintStroke(pt, pt);
+      render();
+    }
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    updateBrushCursor(e.clientX, e.clientY);
+    if (!state.origImg) return;
+
+    const rect = canvas.getBoundingClientRect();
+    state.hoverScreenX = e.clientX - rect.left;
+    state.hoverScreenY = e.clientY - rect.top;
+
+    if (state.isPanning) {
+      state.panX += e.clientX - state.lastMouseX;
+      state.panY += e.clientY - state.lastMouseY;
+      state.lastMouseX = e.clientX;
+      state.lastMouseY = e.clientY;
+      render();
+      return;
+    }
+
+    if (state.isPainting) {
+      const pt = screenToImg(state.hoverScreenX, state.hoverScreenY);
+      paintStroke(state.lastImgPt || pt, pt);
+      state.lastImgPt = pt;
+      render();
+      return;
+    }
+
+    if (state.tool === "eyedropper" && !state.spaceHeld) {
+      render();
+    }
+  });
+
+  canvas.addEventListener("pointerup", () => {
+    if (state.isPanning) {
+      state.isPanning = false;
+      canvas.classList.remove("panning");
+    }
+    if (state.isPainting) {
+      state.isPainting = false;
+      state.lastImgPt = null;
+      scheduleMaskUpdate(20, true);
+    }
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    brushCursor.classList.add("hidden");
+    state.hoverScreenX = null;
+    state.hoverScreenY = null;
+    if (state.tool === "eyedropper") render();
+  });
+
+  canvas.addEventListener(
+    "wheel",
+    (e) => {
+      if (!state.origImg) return;
+      e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      state.hoverScreenX = sx;
+      state.hoverScreenY = sy;
+      const before = screenToImg(sx, sy);
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      state.zoom = Math.max(0.08, Math.min(8.0, state.zoom * factor));
+      state.panX = sx - before.x * state.zoom;
+      state.panY = sy - before.y * state.zoom;
+      updateZoomLabel();
+      render();
+    },
+    { passive: false }
+  );
+
+  // ---------- Sliders & Controls ----------
+  function syncSliderFill(el) {
+    const min = parseFloat(el.min || "0");
+    const max = parseFloat(el.max || "100");
+    const val = parseFloat(el.value || "0");
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    el.style.setProperty("--fill", `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
+  }
+
+  function bindSlider(id, valId, fmt, triggersMask = true) {
+    const el = $(id);
+    const out = $(valId);
+    const update = (fromUser) => {
+      out.textContent = fmt(el.value);
+      syncSliderFill(el);
+      if (triggersMask && fromUser) scheduleMaskUpdate(55, true);
+    };
+    el.addEventListener("input", () => update(true));
+    // Lightroom-style double-click resets any individual slider to its default
+    el.addEventListener("dblclick", () => {
+      if (el.dataset.default !== undefined) {
+        el.value = el.dataset.default;
+        update(true);
+      }
+    });
+    update(false);
+  }
+
+  bindSlider("sample-tolerance", "sample-tolerance-val", (v) => Number(v).toFixed(2));
+  bindSlider("sensitivity", "sensitivity-val", (v) => Number(v).toFixed(2));
+  bindSlider("min-area", "min-area-val", (v) => `${v} px`);
+  bindSlider("max-area", "max-area-val", (v) => `${v} px`);
+  bindSlider("roundness", "roundness-val", (v) => Number(v).toFixed(2));
+  bindSlider("max-bg", "max-bg-val", (v) => Number(v).toFixed(2));
+  bindSlider("halo-px", "halo-px-val", (v) => `${v} px`);
+  bindSlider("grain-match", "grain-match-val", (v) => `${v}%`, false);
+
+  $("mask-opacity").addEventListener("input", (e) => {
+    state.maskOpacity = parseInt(e.target.value, 10) / 100.0;
+    $("mask-opacity-val").textContent = `${e.target.value}%`;
+    syncSliderFill(e.target);
+    if (state.origImg && state.viewMode !== "mask") setViewMode("mask");
+    render();
+  });
+  syncSliderFill($("mask-opacity"));
+
+  $("mask-opacity").addEventListener("dblclick", (e) => {
+    e.target.value = e.target.dataset.default || "70";
+    e.target.dispatchEvent(new Event("input"));
+  });
+
+  const BRUSH_MIN = 4;
+  const BRUSH_MAX = 300;
+
+  function setBrushRadius(val, { updateInput = true } = {}) {
+    const clamped = Math.max(BRUSH_MIN, Math.min(BRUSH_MAX, Math.round(val)));
+    state.brushRadius = clamped;
+    $("brush-size").value = String(clamped);
+    syncSliderFill($("brush-size"));
+    if (updateInput) {
+      $("brush-size-input").value = String(clamped);
+    }
+    if (!brushCursor.classList.contains("hidden")) {
+      const d = clamped * 2;
+      brushCursor.style.width = `${d}px`;
+      brushCursor.style.height = `${d}px`;
+    }
+  }
+
+  $("brush-size").addEventListener("input", (e) => {
+    setBrushRadius(parseInt(e.target.value, 10));
+  });
+  syncSliderFill($("brush-size"));
+
+  $("brush-size").addEventListener("dblclick", (e) => {
+    setBrushRadius(parseInt(e.target.dataset.default || "48", 10));
+  });
+
+  $("brush-size-input").addEventListener("focus", (e) => {
+    e.target.select();
+  });
+
+  $("brush-size-input").addEventListener("input", (e) => {
+    const raw = e.target.value.trim();
+    if (raw === "") return;
+    const num = Number(raw);
+    if (Number.isFinite(num)) {
+      // Update slider & brush live without rewriting the user's in-progress digits
+      setBrushRadius(num, { updateInput: false });
+    }
+  });
+
+  function commitBrushInput() {
+    const inp = $("brush-size-input");
+    const num = Number(inp.value.trim());
+    if (Number.isFinite(num) && inp.value.trim() !== "") {
+      setBrushRadius(num, { updateInput: true });
+    } else {
+      inp.value = String(state.brushRadius);
+    }
+  }
+
+  $("brush-size-input").addEventListener("change", commitBrushInput);
+  $("brush-size-input").addEventListener("blur", commitBrushInput);
+  $("brush-size-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitBrushInput();
+      e.target.blur();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.target.value = String(state.brushRadius);
+      e.target.blur();
+    } else if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      setBrushRadius(state.brushRadius + (e.key === "ArrowUp" ? 10 : -10));
+    }
+  });
+
+  $("btn-reset-params").addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const defaults = {
+      sensitivity: "0.55",
+      "min-area": "3",
+      "max-area": "18000",
+      roundness: "0.25",
+      "max-bg": "0.88",
+      "halo-px": "3",
+    };
+    for (const [k, v] of Object.entries(defaults)) {
+      $(k).value = v;
+      $(k).dispatchEvent(new Event("input"));
+    }
+  });
+
+  $("btn-zoom-fit").addEventListener("click", fitToView);
+  $("btn-zoom-100").addEventListener("click", zoomTo100);
+
+  $("detector-select").addEventListener("change", async () => {
+    if (!state.sessionId) return;
+    const det = $("detector-select").value;
+    setBusy(true, t("busy_redetect", { det }));
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}/redetect?detector=${encodeURIComponent(det)}`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_redetect"));
+      }
+      const data = await res.json();
+      setViewMode("mask");
+      await requestMaskUpdate();
+      setStatus(t("status_redetected", { det: data.detector, ms: data.detect_ms }));
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  // ---------- Keyboard Shortcuts ----------
+  window.addEventListener("keydown", (e) => {
+    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
+    if (
+      !$("welcome-consent-modal").classList.contains("hidden") ||
+      !$("feedback-modal").classList.contains("hidden") ||
+      !$("donate-modal").classList.contains("hidden") ||
+      !$("external-modal").classList.contains("hidden") ||
+      !$("about-modal").classList.contains("hidden")
+    ) {
+      if (e.key === "Escape") {
+        $("feedback-modal").classList.add("hidden");
+        $("donate-modal").classList.add("hidden");
+        $("external-modal").classList.add("hidden");
+        $("about-modal").classList.add("hidden");
+      }
+      return;
+    }
+    if (e.code === "Space") {
+      e.preventDefault();
+      state.spaceHeld = true;
+      canvas.classList.remove("painting");
+      canvas.classList.remove("eyedropper");
+      brushCursor.classList.add("hidden");
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undo();
+    } else if (e.key.toLowerCase() === "h") {
+      setTool("pan");
+    } else if (e.key.toLowerCase() === "i") {
+      setTool("eyedropper");
+    } else if (e.key.toLowerCase() === "s") {
+      runAutoProtect();
+    } else if (e.key.toLowerCase() === "p") {
+      setTool("protect");
+    } else if (e.key.toLowerCase() === "a") {
+      setTool("add");
+    } else if (e.key.toLowerCase() === "e") {
+      setTool("erase");
+    } else if (e.key.toLowerCase() === "m") {
+      if (state.viewMode === "mask" && state.cleanedImg) {
+        setViewMode("split");
+      } else {
+        setViewMode("mask");
+      }
+    } else if (e.key === "0") {
+      fitToView();
+    } else if (e.key === "1") {
+      zoomTo100();
+    } else if (e.key === "[") {
+      setBrushRadius(state.brushRadius - 8);
+    } else if (e.key === "]") {
+      setBrushRadius(state.brushRadius + 8);
+    } else if (e.key === "\\") {
+      if (state.origImg) {
+        state.holdBefore = true;
+        splitHandle.classList.add("hidden");
+        render();
+      }
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    if (e.code === "Space") {
+      state.spaceHeld = false;
+      canvas.classList.toggle("painting", ["protect", "add", "erase"].includes(state.tool));
+      canvas.classList.toggle("eyedropper", state.tool === "eyedropper");
+    } else if (e.key === "\\") {
+      state.holdBefore = false;
+      if (state.viewMode === "split" && state.cleanedImg) {
+        splitHandle.classList.remove("hidden");
+      }
+      render();
+    }
+  });
+
+  // Boot with Turkish default (or saved preference)
+  window.I18N.applyDomTranslations();
+  setShareTrainingConsent(state.shareTrainingEnabled, false);
+  renderSampleChips();
+  refreshStatus();
+  checkForUpdates();
+
+  // Show first-launch AI training privacy & opt-out notice once
+  if (!localStorage.getItem("girgir_onboarding_seen")) {
+    openWelcomeConsentModal();
+  }
+})();

@@ -1,0 +1,163 @@
+"""Lightweight bundled U²-Net-p ONNX salient subject protector (Apache-2.0)."""
+
+from __future__ import annotations
+
+import os
+import threading
+import urllib.request
+from pathlib import Path
+from typing import Optional
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from .paths import get_bundled_models_dir, get_models_dir
+
+
+U2NETP_FILENAME = "u2netp.onnx"
+U2NETP_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx"
+_INPUT_SIZE = 320
+_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+_SUBJECT_ENGINE_LOCK = threading.Lock()
+_SUBJECT_ENGINE_CACHE: dict[Path, object] = {}
+
+
+def resolve_subject_model_path(model_path: Optional[Path | str] = None) -> Path:
+    """Resolve u2netp.onnx from explicit path, bundled app assets, or user models dir."""
+    if model_path is not None:
+        return Path(model_path)
+    bundled = get_bundled_models_dir() / U2NETP_FILENAME
+    if bundled.exists():
+        return bundled
+    user_dir = get_models_dir() / U2NETP_FILENAME
+    if user_dir.exists():
+        return user_dir
+    return bundled
+
+
+def is_subject_model_available(model_path: Optional[Path | str] = None) -> bool:
+    p = resolve_subject_model_path(model_path)
+    return p.exists() and p.stat().st_size > 1_000_000
+
+
+def download_subject_model(dest: Optional[Path | str] = None) -> Path:
+    """Atomically download u2netp.onnx if the bundled copy is unavailable."""
+    dst = Path(dest) if dest is not None else (get_models_dir() / U2NETP_FILENAME)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists() and dst.stat().st_size > 1_000_000:
+        return dst
+
+    tmp = dst.with_suffix(".onnx.tmp")
+    req = urllib.request.Request(U2NETP_URL, headers={"User-Agent": "Girgir/0.2"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                f.write(chunk)
+        tmp.replace(dst)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
+    return dst
+
+
+def _preprocess_u2netp(rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarray:
+    """Resize RGB float32 [0,1] image to 320x320 ImageNet-normalized NCHW tensor."""
+    arr = np.clip(rgb_f32, 0.0, 1.0)
+    if wb_stretch:
+        out = np.empty_like(arr)
+        for c in range(3):
+            lo, hi = np.percentile(arr[:, :, c], [2.0, 98.0])
+            if hi - lo > 0.05:
+                out[:, :, c] = np.clip((arr[:, :, c] - lo) / (hi - lo), 0.0, 1.0)
+            else:
+                out[:, :, c] = arr[:, :, c]
+        arr = out
+
+    u8 = np.round(arr * 255.0).astype(np.uint8)
+    im = Image.fromarray(u8, mode="RGB").resize((_INPUT_SIZE, _INPUT_SIZE), Image.Resampling.LANCZOS)
+    x = np.asarray(im, dtype=np.float32)
+    x = x / max(float(x.max()), 1e-6)
+    x = (x - _MEAN) / _STD
+    return np.ascontiguousarray(np.transpose(x, (2, 0, 1))[None, ...], dtype=np.float32)
+
+
+class SubjectProtector:
+    """Thread-safe ONNX Runtime wrapper for u2netp.onnx salient subject protection."""
+
+    def __init__(self, model_path: Optional[Path | str] = None):
+        self.model_path = resolve_subject_model_path(model_path)
+
+    @property
+    def available(self) -> bool:
+        return is_subject_model_available(self.model_path)
+
+    def _get_session(self):
+        import onnxruntime as ort
+
+        path = resolve_subject_model_path(self.model_path)
+        if not is_subject_model_available(path):
+            raise FileNotFoundError(
+                f"Subject protection model not found at {path}. "
+                "Reinstall Gırgır or call download_subject_model()."
+            )
+        key = path.resolve()
+        with _SUBJECT_ENGINE_LOCK:
+            if key not in _SUBJECT_ENGINE_CACHE:
+                sess_opts = ort.SessionOptions()
+                sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                sess_opts.enable_mem_pattern = True
+                sess_opts.enable_cpu_mem_arena = True
+                n_cpu = os.cpu_count() or 4
+                sess_opts.inter_op_num_threads = 1
+                sess_opts.intra_op_num_threads = max(1, min(6, n_cpu // 2)) if n_cpu > 4 else n_cpu
+                sess = ort.InferenceSession(
+                    str(path),
+                    sess_options=sess_opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                _SUBJECT_ENGINE_CACHE[key] = sess
+            return _SUBJECT_ENGINE_CACHE[key]
+
+    def predict_prob(self, rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarray:
+        """Predict per-pixel foreground subject probability in [0, 1]."""
+        h, w = rgb_f32.shape[:2]
+        sess = self._get_session()
+        in_name = sess.get_inputs()[0].name
+        out_name = sess.get_outputs()[0].name
+        inp = _preprocess_u2netp(rgb_f32, wb_stretch=wb_stretch)
+        pred = sess.run([out_name], {in_name: inp})[0][0, 0]
+        prob_small = np.clip(pred.astype(np.float32), 0.0, 1.0)
+        # Empty-water guard: u2netp outputs sigmoid probs in [0,1]; only rescale
+        # upward when a genuine salient subject peak (> 0.35) is present.
+        rmax = float(np.max(prob_small))
+        if rmax > 0.35:
+            prob_small = np.clip(prob_small / rmax, 0.0, 1.0)
+        prob = cv2.resize(prob_small, (w, h), interpolation=cv2.INTER_LINEAR)
+        return np.clip(prob.astype(np.float32), 0.0, 1.0)
+
+    def predict_mask(
+        self,
+        rgb_f32: np.ndarray,
+        threshold: float = 0.5,
+        dilate_px: int = 2,
+        wb_stretch: bool = True,
+    ) -> tuple[np.ndarray, float]:
+        """Return (uint8 binary mask 0/255, coverage_pct)."""
+        h, w = rgb_f32.shape[:2]
+        thr = float(np.clip(threshold, 0.1, 0.9))
+        prob = self.predict_prob(rgb_f32, wb_stretch=wb_stretch)
+        mask_u8 = (prob >= thr).astype(np.uint8) * 255
+        if dilate_px > 0 and np.any(mask_u8):
+            rad = max(1, int(round(float(dilate_px) * max(h, w) / 1000.0)))
+            k = 2 * rad + 1
+            kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+            mask_u8 = cv2.dilate(mask_u8, kernel)
+        cov = round(100.0 * int(np.count_nonzero(mask_u8)) / max(1, h * w), 2)
+        return mask_u8, cov

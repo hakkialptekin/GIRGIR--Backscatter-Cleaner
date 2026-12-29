@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gırgır — Sualtı Backscatter Temizleyici</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2" />
+  <link rel="icon" type="image/png" href="/static/favicon.png?v=2" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="top-left">
+      <div class="brand">
+        <img src="/static/favicon.png?v=2" alt="" class="brand-icon" onerror="this.style.display='none'" />
+        <h1 data-i18n="brand_title">Gırgır</h1>
+        <span class="brand-sub" data-i18n="brand_badge">Sualtı Stüdyosu</span>
+      </div>
+      <label class="btn btn-subtle btn-compact file-btn">
+        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z"/></svg>
+        <span data-i18n="btn_open_photo">Fotoğraf Aç</span>
+        <input id="file-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
+      </label>
+    </div>
+
+    <!-- Centered View Mode Tabs -->
+    <div class="seg-group top-center" role="group" aria-label="View Mode">
+      <button id="view-mask" class="seg-btn active" data-i18n="view_mask" data-i18n-title="view_mask_tip">Maskeyi Düzenle</button>
+      <button id="view-split" class="seg-btn" data-i18n="view_split" data-i18n-title="view_split_tip" disabled>Karşılaştır</button>
+      <button id="view-after" class="seg-btn" data-i18n="view_after" data-i18n-title="view_after_tip" disabled>Sonrası</button>
+      <button id="view-before" class="seg-btn" data-i18n="view_before" data-i18n-title="view_before_tip" disabled>Öncesi</button>
+    </div>
+
+    <div class="top-actions">
+      <button id="btn-open-external" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_support_dev_tip">
+        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.2-5.2-6.8A3 3 0 0 1 8 4.9a3 3 0 0 1 5.2 1.9c0 3.6-5.2 6.8-5.2 6.8Z"/></svg>
+        <span data-i18n="btn_support_dev">Geliştirmeye Destek Ol</span>
+      </button>
+      <button id="btn-open-feedback" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_feedback_tip">
+        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6l-3.5 3V3.5Z"/></svg>
+        <span data-i18n="btn_feedback">Geri Bildirim</span>
+      </button>
+      <button id="btn-open-about" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_about_tip">
+        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>
+        <span data-i18n="btn_about">Hakkında</span>
+      </button>
+      <div class="seg-group lang-switch" role="group" aria-label="Language">
+        <button id="lang-tr" class="seg-btn active">TR</button>
+        <button id="lang-en" class="seg-btn">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Dedicated Canvas Tool Strip + Neutral Darkroom Viewport -->
+    <div class="editor-column">
+      <div class="canvas-toolbar">
+        <div class="ctb-left">
+          <div class="seg-group" role="group" aria-label="Canvas Tools">
+            <button id="tool-pan" class="seg-btn active" data-i18n-title="tool_pan_tip">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2"/></svg>
+              <span data-i18n="tool_pan">Kaydır</span>
+            </button>
+            <button id="tool-eyedropper" class="seg-btn" data-i18n-title="tool_eyedropper_tip">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a2.1 2.1 0 0 1 3 3l-1.4 1.4-3-3 1.4-1.4Z"/><path d="m9.1 3.9 3 3-5.8 5.8-3.3.8.8-3.3 5.3-6.3Z"/></svg>
+              <span data-i18n="tool_eyedropper">Partikül Seç</span>
+            </button>
+            <button id="tool-protect" class="seg-btn" data-i18n-title="tool_protect_tip">
+              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/></svg>
+              <span data-i18n="tool_protect">Koru</span>
+            </button>
+            <button id="tool-add" class="seg-btn" data-i18n-title="tool_add_tip">
+              <svg class="ico ico-red" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+              <span data-i18n="tool_add">Ekle</span>
+            </button>
+            <button id="tool-erase" class="seg-btn" data-i18n-title="tool_erase_tip">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 13.5 7-7a1.4 1.4 0 0 0 0-2L11.5 2.5a1.4 1.4 0 0 0-2 0l-7 7a1.4 1.4 0 0 0 0 2l2 2h9"/></svg>
+              <span data-i18n="tool_erase">Silgi</span>
+            </button>
+          </div>
+
+          <div class="brush-control" data-i18n-title="brush_tip">
+            <label for="brush-size-input" data-i18n="brush_label">Fırça</label>
+            <input id="brush-size" class="lr-range" type="range" min="4" max="300" value="48" data-default="48" />
+            <div class="brush-num-wrap">
+              <input id="brush-size-input" class="brush-num-input" type="number" min="4" max="300" step="1" value="48" inputmode="numeric" aria-label="Brush size (px)" />
+              <span class="brush-unit">px</span>
+            </div>
+          </div>
+
+          <div class="seg-group">
+            <button id="btn-auto-protect" class="seg-btn" disabled data-i18n-title="btn_auto_protect_tip">
+              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+              <span data-i18n="btn_auto_protect">Özneyi Koru</span>
+            </button>
+          </div>
+
+          <div class="seg-group">
+            <button id="btn-undo" class="seg-btn" data-i18n="btn_undo" data-i18n-title="btn_undo_tip" disabled>Geri Al</button>
+            <button id="btn-clear-strokes" class="seg-btn" data-i18n="btn_clear_brush" data-i18n-title="btn_clear_brush_tip">Boyamaları Sıfırla</button>
+          </div>
+        </div>
+
+        <div class="ctb-right">
+          <div class="seg-group">
+            <button id="btn-zoom-fit" class="seg-btn" data-i18n="btn_fit" data-i18n-title="btn_fit_tip">Sığdır</button>
+            <button id="btn-zoom-100" class="seg-btn" data-i18n="btn_100" data-i18n-title="btn_100_tip">%100</button>
+            <span id="zoom-label" class="zoom-readout">100%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Neutral Matte Darkroom Viewport -->
+      <section id="viewport" class="viewport">
+      <div id="dropzone" class="dropzone">
+        <div class="dropzone-card">
+          <svg class="drop-svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="10" width="36" height="28" rx="4" />
+            <circle cx="17" cy="20" r="3" />
+            <path d="m8 34 10-10 7 7 5-5 10 8" />
+          </svg>
+          <h2 data-i18n="drop_title">Sualtı fotoğrafını buraya bırakın</h2>
+          <p data-i18n-html="drop_desc_html"><strong>16-bit TIFF</strong>, PNG, JPEG, WebP, AVIF, BMP ve JPEG 2000 desteklenir &mdash; ICC renk profili ve EXIF korunur.</p>
+          <label class="btn btn-primary file-btn">
+            <span data-i18n="drop_btn">Fotoğraf Seç</span>
+            <input id="file-input-center" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
+          </label>
+          <p class="hint" data-i18n-html="drop_hint_html">Kullanım: kırmızı maskeyi inceleyin &rarr; özneyi koruyun (<b>S</b> veya <b>P</b>) &rarr; <strong>Temizle</strong> düğmesine basın.</p>
+        </div>
+      </div>
+
+      <div id="canvas-stage" class="canvas-stage hidden">
+        <canvas id="main-canvas"></canvas>
+        <div id="split-handle" class="split-handle hidden" data-i18n-title="split_tip">
+          <div class="split-line"></div>
+          <div class="split-knob">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>
+          </div>
+          <span class="split-tag tag-left" data-i18n="split_before">ÖNCESİ</span>
+          <span class="split-tag tag-right" data-i18n="split_after">SONRASI</span>
+        </div>
+        <div id="brush-cursor" class="brush-cursor hidden"></div>
+      </div>
+
+      <div id="busy-overlay" class="busy-overlay hidden">
+        <div class="busy-card">
+          <div class="spinner"></div>
+          <div id="busy-text" data-i18n="busy_default">İşleniyor…</div>
+          <div id="heal-progress-wrap" class="progress-wrap full-width hidden">
+            <div class="progress-bar"><div id="heal-progress-fill" class="progress-fill"></div></div>
+            <div id="heal-progress-sub" class="muted small">…</div>
+          </div>
+          <button id="btn-cancel-heal" class="btn btn-danger hidden" data-i18n="btn_cancel_heal">Temizlemeyi İptal Et</button>
+        </div>
+      </div>
+      </section>
+    </div>
+
+    <!-- Clean, Decluttered Lightroom-Style Right Panel -->
+    <aside class="sidebar">
+      <div class="sidebar-scroll">
+        <!-- Auto-Update Banner (hidden unless newer release exists) -->
+        <div id="update-banner" class="notice-strip notice-update hidden">
+          <div id="update-title" class="notice-title"></div>
+          <p class="notice-desc" data-i18n="update_desc">Güncel sürüm hazır. Model dosyalarınız korunur, tekrar indirmeniz gerekmez.</p>
+          <a id="btn-download-update" class="btn btn-primary full-width" target="_blank" rel="noopener" data-i18n="update_btn">Güncellemeyi İndir</a>
+        </div>
+
+        <!-- LaMa Model Banner (hidden once downloaded) -->
+        <div id="lama-banner" class="notice-strip notice-info hidden">
+          <div class="notice-title" data-i18n="lama_title">LaMa Yapay Zeka modeli indirilmedi</div>
+          <p class="notice-desc" data-i18n-html="lama_desc_html">Pürüzsüz doku ve mavi su onarımı için <code>lama_fp32.onnx</code> (~208 MB) modelini bir kez indirin.</p>
+          <button id="btn-download-lama" class="btn btn-subtle full-width" data-i18n="lama_btn">LaMa Modelini İndir</button>
+          <div id="download-progress" class="progress-wrap hidden">
+            <div class="progress-bar"><div id="download-fill" class="progress-fill"></div></div>
+            <span id="download-label" class="muted small">0%</span>
+          </div>
+        </div>
+
+        <!-- Minimal Inline Photo Telemetry Header -->
+        <div class="info-header">
+          <div class="info-file" id="photo-meta" data-i18n="no_image">Fotoğraf yok</div>
+          <div class="info-inline-stats">
+            <span><b id="stat-spots">—</b> <em data-i18n="stat_spots">Leke</em></span>
+            <span class="dot-sep">&middot;</span>
+            <span><b id="stat-coverage">—</b> <em data-i18n="stat_coverage">Maske Alanı</em></span>
+            <span class="dot-sep">&middot;</span>
+            <span><b id="stat-time">—</b> <em data-i18n="stat_time">Süre</em></span>
+          </div>
+        </div>
+
+        <!-- Active Eyedropper Drawer (compact & subtle when empty, expands cleanly when spots are picked) -->
+        <div class="eyedropper-block" id="eyedropper-panel">
+          <div class="block-head">
+            <span class="block-kicker" data-i18n="panel_eyedropper">Damlalık Eşleştirme</span>
+            <button id="btn-clear-samples" class="link-btn hidden" type="button" data-i18n="btn_clear_all">Tümünü Temizle</button>
+          </div>
+          <p id="eyedropper-empty" class="eye-hint" data-i18n-html="eye_empty_html">
+            <b>Partikül Seç (I)</b> aracını seçip bir backscatter noktasına tıklayın; fotoğraftaki tüm benzer noktalar otomatik işaretlenir.
+          </p>
+          <div id="sample-chips" class="sample-chips hidden"></div>
+
+          <div id="eyedropper-controls" class="hidden stack-md">
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="sample-tolerance" data-i18n="lbl_tolerance">Eşleşme Toleransı</label>
+                <span id="sample-tolerance-val" class="num-val">0.45</span>
+              </div>
+              <input id="sample-tolerance" class="lr-range" type="range" min="0.05" max="0.90" step="0.02" value="0.45" data-default="0.45" />
+            </div>
+
+            <label class="checkbox-row">
+              <input id="chk-combine-auto" type="checkbox" />
+              <span data-i18n="chk_combine_auto">Otomatik tespitleri de dahil et</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Primary Controls (Open — ONLY the 3 everyday sliders!) -->
+        <details class="lr-section" open>
+          <summary class="lr-sec-head">
+            <span class="sec-title" data-i18n="panel_mask">Maske Ayarları</span>
+            <button id="btn-reset-params" class="link-btn" type="button" data-i18n="btn_reset">Sıfırla</button>
+          </summary>
+          <div class="lr-sec-body">
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="sensitivity" data-i18n="lbl_sensitivity">Hassasiyet</label>
+                <span id="sensitivity-val" class="num-val">0.55</span>
+              </div>
+              <input id="sensitivity" class="lr-range" type="range" min="0.10" max="0.92" step="0.01" value="0.55" data-default="0.55" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="halo-px" data-i18n="lbl_halo">Hale Payı</label>
+                <span id="halo-px-val" class="num-val">3 px</span>
+              </div>
+              <input id="halo-px" class="lr-range" type="range" min="0" max="10" step="1" value="3" data-default="3" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="mask-opacity" data-i18n="lbl_mask_opacity">Maske Opaklığı</label>
+                <span id="mask-opacity-val" class="num-val">70%</span>
+              </div>
+              <input id="mask-opacity" class="lr-range" type="range" min="0" max="100" step="5" value="70" data-default="70" />
+            </div>
+          </div>
+        </details>
+
+        <!-- Advanced Filters (Collapsed by default — zero clutter until needed!) -->
+        <details class="lr-section">
+          <summary class="lr-sec-head">
+            <span class="sec-title" data-i18n="panel_advanced">Gelişmiş Filtreler</span>
+          </summary>
+          <div class="lr-sec-body">
+            <div class="field-group">
+              <label class="field-label" for="detector-select" data-i18n="lbl_detector">Tespit Motoru</label>
+              <select id="detector-select" class="lr-select">
+                <option value="classical" data-i18n="det_classical">Kural Tabanlı (Çok Ölçekli)</option>
+              </select>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="min-area" data-i18n="lbl_min_area">En Küçük Leke</label>
+                <span id="min-area-val" class="num-val">3 px</span>
+              </div>
+              <input id="min-area" class="lr-range" type="range" min="1" max="150" step="1" value="3" data-default="3" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="max-area" data-i18n="lbl_max_area">En Büyük Leke</label>
+                <span id="max-area-val" class="num-val">18000 px</span>
+              </div>
+              <input id="max-area" class="lr-range" type="range" min="50" max="50000" step="50" value="18000" data-default="18000" />
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="roundness" data-i18n="lbl_roundness">Yuvarlaklık Filtresi</label>
+                <span id="roundness-val" class="num-val">0.25</span>
+              </div>
+              <input id="roundness" class="lr-range" type="range" min="0.00" max="0.88" step="0.02" value="0.25" data-default="0.25" />
+              <div class="field-hint" data-i18n="hint_roundness">Yüksek değer çizgisel yansımaları ve mercan kenarlarını eler</div>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="max-bg" data-i18n="lbl_max_bg">Parlak Alan Koruması</label>
+                <span id="max-bg-val" class="num-val">0.88</span>
+              </div>
+              <input id="max-bg" class="lr-range" type="range" min="0.30" max="1.00" step="0.02" value="0.88" data-default="0.88" />
+              <div class="field-hint" data-i18n="hint_max_bg">Düşük değer parlak kum ve güneş patlamalarını atlar</div>
+            </div>
+          </div>
+        </details>
+
+        <!-- Healing Engine Settings (Collapsed by default — smart defaults work out of the box) -->
+        <details class="lr-section">
+          <summary class="lr-sec-head">
+            <span class="sec-title" data-i18n="panel_heal">Temizleme</span>
+          </summary>
+          <div class="lr-sec-body">
+            <div class="field-group">
+              <label class="field-label" for="healer-select" data-i18n="lbl_healer">Temizleme Motoru</label>
+              <select id="healer-select" class="lr-select">
+                <option value="hybrid" data-i18n="opt_hybrid">Hibrit Yapay Zeka (Önerilen)</option>
+                <option value="telea" data-i18n="opt_telea">Hızlı Önizleme (Telea, ~1–2 sn)</option>
+                <option value="lama" data-i18n="opt_lama">Tam LaMa Yapay Zeka (CPU'da Yavaş)</option>
+              </select>
+            </div>
+
+            <div class="slider-row">
+              <div class="slider-top">
+                <label for="grain-match" data-i18n="lbl_grain">ISO Gren Eşleştirme</label>
+                <span id="grain-match-val" class="num-val">70%</span>
+              </div>
+              <input id="grain-match" class="lr-range" type="range" min="0" max="100" step="5" value="70" data-default="70" />
+            </div>
+          </div>
+        </details>
+
+        <!-- Export Options & Community Training (Collapsed by default) -->
+        <details class="lr-section">
+          <summary class="lr-sec-head">
+            <span class="sec-title" data-i18n="panel_export">Dışa Aktar</span>
+          </summary>
+          <div class="lr-sec-body">
+            <div class="export-row">
+              <select id="export-fmt" class="lr-select">
+                <option value="original" data-i18n="opt_fmt_orig">Orijinal Format ve Bit Derinliği</option>
+                <option value="tiff16" data-i18n="opt_fmt_tiff16">16-bit Kayıpsız TIFF (Lightroom)</option>
+                <option value="png16" data-i18n="opt_fmt_png16">16-bit PNG</option>
+                <option value="png" data-i18n="opt_fmt_png8">8-bit PNG</option>
+                <option value="jpeg" data-i18n="opt_fmt_jpeg">Yüksek Kaliteli JPEG (%95)</option>
+              </select>
+            </div>
+            <button id="btn-export-mask" class="btn btn-subtle full-width" disabled data-i18n="btn_export_mask" data-i18n-title="btn_export_mask_tip">
+              Maskeyi PNG Olarak Kaydet
+            </button>
+            <button id="btn-open-donate" class="btn btn-ghost full-width" disabled data-i18n="btn_open_donate" data-i18n-title="btn_open_donate_tip">
+              Eğitim Verisi Paylaş
+            </button>
+          </div>
+        </details>
+      </div>
+
+      <!-- Sticky Bottom Action Dock -->
+      <div class="sidebar-dock">
+        <div id="coverage-warning" class="warn-box hidden"></div>
+        <div class="dock-row">
+          <button id="btn-heal" class="btn btn-primary" style="flex:1" disabled data-i18n="btn_heal">Temizle</button>
+          <button id="btn-revert" class="btn btn-subtle hidden" data-i18n="btn_revert" data-i18n-title="btn_revert_tip">Geri Al</button>
+          <button id="btn-export" class="btn btn-subtle" disabled data-i18n="btn_save">Kaydet</button>
+        </div>
+        <div class="share-dock-row" data-i18n-title="share_toggle_tip">
+          <label class="checkbox-row share-toggle">
+            <input id="chk-share-training" type="checkbox" checked />
+            <span data-i18n="share_toggle_label">Yapay zeka eğitimi için paylaş</span>
+          </label>
+          <button id="btn-share-info" class="info-icon-btn" type="button" data-i18n-title="share_info_tip" aria-label="Info">?</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- First-Launch AI Model Training Notice Modal -->
+  <div id="welcome-consent-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="brand">
+          <img src="/static/favicon.png?v=2" alt="" class="brand-icon" onerror="this.style.display='none'" />
+          <div>
+            <h3 id="welcome-title" data-i18n="welcome_title">Gırgır Yapay Zeka Geliştirme Programı</h3>
+            <div class="creator-sub" data-i18n="creator_credit">Geliştirici: Hakkı Alp Tekin</div>
+          </div>
+        </div>
+      </div>
+
+      <p class="modal-intro" data-i18n="welcome_intro">
+        Gırgır, sualtı fotoğrafçıları için ücretsiz ve açık kaynaklı bir araçtır. Daha isabetli bir yapay zeka modeli eğitebilmek için fotoğraf kaydederken eğitim verisi paylaşım penceresi varsayılan olarak açıktır.
+      </p>
+
+      <div class="ai-why-box">
+        <strong data-i18n="why_ai_title">Neden fotoğraflarınıza ihtiyacımız var?</strong>
+        <ul>
+          <li data-i18n-html="why_ai_current_html"><b>Şu anki model (Kural tabanlı):</b> Sabit matematiksel kurallarla parlak lekeleri arar — bu yüzden bazen batık, mercan veya kabarcıkları yanlış seçebilir.</li>
+          <li data-i18n-html="why_ai_ml_html"><b>Yapay zeka destekli yeni model:</b> Gerçek sualtı fotoğraflarından öğrenerek batık, balık ve mercanı partikülden ayırır; çok daha az ayarla tek tıkta temiz sonuç verir.</li>
+        </ul>
+      </div>
+
+      <div class="privacy-box">
+        <strong data-i18n="welcome_priv_title">Gizlilik ve Telif Hakkı (Tamamen Bilgisayarınızda İşlenir):</strong>
+        <ul>
+          <li data-i18n-html="welcome_priv_1_html"><b>Anonim veya isimli seçim sizin:</b> Anonim seçerseniz tüm EXIF tamamen silinir. İsimli seçerseniz yalnızca sahip/telif bilginiz (Artist, Copyright) korunur, GPS ve diğer tüm EXIF silinir ve adınız <b>Teşekkürler</b> sayfasında yer alır.</li>
+          <li data-i18n-html="welcome_priv_2_html">Fotoğraf <b>en fazla 2400 px</b> olarak küçültülür; tam çözünürlüklü orijinal dosyanız sizde kalır.</li>
+          <li data-i18n-html="welcome_priv_3_html">Fotoğraflarınız <b>uygulamayı geliştirmek dışında asla başka hiçbir amaçla kullanılmaz</b>, gizli tutulur ve asla yayınlanmaz.</li>
+        </ul>
+      </div>
+
+      <label class="checkbox-row consent-row">
+        <input id="chk-welcome-share" type="checkbox" checked />
+        <span data-i18n="welcome_toggle_label">Kaydederken eğitim verisi paylaşım penceresini aç</span>
+      </label>
+
+      <div class="field-hint" data-i18n="welcome_revoke_note">
+        İzninizi istediğiniz zaman sağ panelde Kaydet butonunun altındaki kutucuktan verebilir veya geri alabilirsiniz.
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-welcome-optout" class="btn btn-ghost" type="button" data-i18n="btn_welcome_optout">Paylaşmadan Devam Et</button>
+        <button id="btn-welcome-continue" class="btn btn-primary" type="button" data-i18n="btn_welcome_continue">Tamam, Devam Et</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Feedback Modal -->
+  <div id="feedback-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fb-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="fb-title" data-i18n="fb_title">Geri Bildirim Gönder</h3>
+        <button id="btn-close-feedback" class="link-btn" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+
+      <p class="modal-intro" data-i18n="fb_intro">
+        Gırgır'ı geliştirmemize yardımcı olun! Hata, öneri veya temizleme kalitesiyle ilgili yorumunuzu paylaşabilirsiniz.
+      </p>
+
+      <div class="field-group">
+        <label class="field-label" for="fb-category" data-i18n="fb_lbl_category">Konu</label>
+        <select id="fb-category" class="lr-select">
+          <option value="quality" data-i18n="fb_cat_quality">Maske / Temizleme Kalitesi</option>
+          <option value="bug" data-i18n="fb_cat_bug">Hata / Sorun Bildir</option>
+          <option value="feature" data-i18n="fb_cat_feature">Yeni Özellik Önerisi</option>
+          <option value="other" data-i18n="fb_cat_other">Genel Yorum</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="fb-message" data-i18n="fb_lbl_message">Mesajınız</label>
+        <textarea id="fb-message" class="lr-textarea" rows="4" maxlength="2000" data-i18n-placeholder="fb_msg_placeholder" placeholder="Ne oldu veya neyi geliştirebiliriz?"></textarea>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="fb-contact" data-i18n="fb_lbl_contact">İletişim (İsteğe bağlı — dönüş isterseniz)</label>
+        <input id="fb-contact" type="text" class="lr-select" maxlength="120" data-i18n-placeholder="fb_contact_placeholder" placeholder="İsim, e-posta veya Instagram kullanıcı adı" />
+      </div>
+
+      <label class="checkbox-row">
+        <input id="fb-attach-photo" type="checkbox" />
+        <span data-i18n="fb_attach_photo">Mevcut fotoğrafın küçültülmüş kopyasını ve maskesini ekle (telif bilgisi korunur, GPS ve kamera EXIF'i silinir)</span>
+      </label>
+
+      <label class="checkbox-row">
+        <input id="fb-include-diag" type="checkbox" checked />
+        <span data-i18n="fb_include_diag">Teknik bilgileri ekle (uygulama sürümü, işletim sistemi)</span>
+      </label>
+
+      <div id="fb-status" class="field-hint hidden"></div>
+
+      <div class="modal-actions modal-actions-spread">
+        <a id="fb-form-link" class="link-btn hidden" target="_blank" rel="noopener" data-i18n="fb_open_form_link">Tarayıcıda formu aç</a>
+        <div style="display:flex;gap:7px;margin-left:auto">
+          <button id="btn-fb-send" class="btn btn-primary" type="button" data-i18n="btn_fb_send">Gönder</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Opt-In Training Donation Modal -->
+  <div id="donate-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="donate-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="donate-title" data-i18n="donate_title">Ücretsiz Yapay Zeka Eğitimine Katkı Sağla</h3>
+        <button id="btn-close-donate" class="link-btn" data-i18n="btn_close">Kapat</button>
+      </div>
+
+      <div class="ai-why-box">
+        <strong data-i18n="why_ai_title">Neden fotoğraflarınıza ihtiyacımız var?</strong>
+        <ul>
+          <li data-i18n-html="why_ai_current_html"><b>Şu anki model (Kural tabanlı):</b> Sabit matematiksel kurallarla parlak lekeleri arar — bu yüzden bazen batık, mercan veya kabarcıkları yanlış seçebilir.</li>
+          <li data-i18n-html="why_ai_ml_html"><b>Yapay zeka destekli yeni model:</b> Gerçek sualtı fotoğraflarından öğrenerek batık, balık ve mercanı partikülden ayırır; çok daha az ayarla tek tıkta temiz sonuç verir.</li>
+        </ul>
+      </div>
+
+      <div class="privacy-box">
+        <strong data-i18n="donate_privacy_title">Gizlilik ve Telif Hakkı (Tamamen Bilgisayarınızda İşlenir):</strong>
+        <ul>
+          <li data-i18n-html="donate_priv_1_html"><b>Anonim veya isimli seçim sizin:</b> Anonim seçerseniz tüm EXIF tamamen silinir. İsimli seçerseniz yalnızca sahip/telif bilginiz (Artist, Copyright) korunur, GPS ve diğer tüm EXIF silinir ve adınız <b>Teşekkürler</b> sayfasında yer alır.</li>
+          <li data-i18n-html="donate_priv_2_html">Fotoğraf <b>en fazla 2400 px 8-bit JPEG</b> olarak küçültülür; tam çözünürlüklü orijinal dosyanız sizde kalır.</li>
+          <li data-i18n-html="donate_priv_3_html">Fotoğraflarınız <b>uygulamayı geliştirmek dışında asla başka hiçbir amaçla kullanılmaz</b>, gizli tutulur ve asla yayınlanmaz.</li>
+        </ul>
+      </div>
+
+      <div class="attr-box">
+        <div class="attr-head">
+          <span class="field-label" data-i18n="attr_title">Gizlilik ve Katkı Tercihi</span>
+          <button id="btn-donate-view-thanks" class="link-btn" type="button" data-i18n="attr_view_thanks">Teşekkürler sayfası &rarr;</button>
+        </div>
+        <label class="attr-opt">
+          <input id="donate-anon-yes" type="radio" name="donate-anon" value="yes" checked />
+          <div>
+            <div class="attr-opt-title" data-i18n="attr_anon_title">Anonim kal</div>
+            <div class="attr-opt-desc" data-i18n="attr_anon_desc">İsim, telif ve GPS dahil tüm EXIF verileri tamamen silinir.</div>
+          </div>
+        </label>
+        <label class="attr-opt">
+          <input id="donate-anon-no" type="radio" name="donate-anon" value="no" />
+          <div>
+            <div class="attr-opt-title" data-i18n="attr_credit_title">Adımı ve telif bilgimi koru + Teşekkürler sayfasına ekle</div>
+            <div class="attr-opt-desc" data-i18n="attr_credit_desc">GPS ve kamera EXIF'i silinir; sahip/telif bilginiz korunur ve adınız Teşekkürler sayfasında yer alır.</div>
+          </div>
+        </label>
+        <div id="donate-name-wrap" class="field-group hidden">
+          <label class="field-label" for="donate-contrib-name" data-i18n="attr_name_label">Teşekkürler sayfasında görünecek adınız</label>
+          <input id="donate-contrib-name" type="text" class="lr-select" maxlength="60" data-i18n-placeholder="attr_name_placeholder" placeholder="Ad Soyad veya @instagram (boş bırakılırsa EXIF'ten alınır)" />
+        </div>
+      </div>
+
+      <div class="modal-grid">
+        <div class="field-group">
+          <label class="field-label" for="donate-water" data-i18n="lbl_water_type">Ortam / Su Tipi</label>
+          <select id="donate-water" class="lr-select">
+            <option value="blue_water" data-i18n="water_blue">Mavi Su / Geniş Açı</option>
+            <option value="green_water" data-i18n="water_green">Yeşil / Bulanık Su</option>
+            <option value="wreck" data-i18n="water_wreck">Batık</option>
+            <option value="coral_macro" data-i18n="water_coral">Mercan / Makro</option>
+            <option value="blackwater" data-i18n="water_blackwater">Blackwater / Gece</option>
+            <option value="other" data-i18n="water_other">Diğer</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="donate-rating" data-i18n="lbl_mask_quality">Maske Kalitesi</label>
+          <select id="donate-rating" class="lr-select">
+            <option value="great" data-i18n="rate_great">Harika — maske partikülleri doğru seçti</option>
+            <option value="brush_refined" data-i18n="rate_brush">Koru/Ekle fırçasıyla elle düzeltildi</option>
+            <option value="missed_spots" data-i18n="rate_missed">Bazı noktalar gözden kaçtı</option>
+            <option value="false_positives" data-i18n="rate_fp">Yanlış seçilen alanlar oldu</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="donate-notes" data-i18n="lbl_notes">İsteğe Bağlı Notlar (flaş, ışık, lens)</label>
+        <input id="donate-notes" type="text" class="lr-select" maxlength="200" data-i18n-placeholder="notes_placeholder" placeholder="ör. çift flaş, yoğun askıda partikül, 16mm geniş açı" />
+      </div>
+
+      <label class="checkbox-row">
+        <input id="donate-include-after" type="checkbox" checked />
+        <span data-i18n-html="chk_include_after_html">Temizlenmiş <code>after.jpg</code> görselini de ekle (temizlendiyse)</span>
+      </label>
+
+      <label class="checkbox-row consent-row">
+        <input id="donate-consent" type="checkbox" />
+        <span data-i18n="chk_consent">Bu fotoğrafın bana ait olduğunu ve seçtiğim gizlilik tercihine göre küçültülmüş kopyasının yalnızca Gırgır uygulamasını geliştirmek amacıyla (başka hiçbir amaçla kullanılmadan, gizli tutularak) kullanılmasına izin verdiğimi onaylıyorum.</span>
+      </label>
+
+      <div id="donate-feedback" class="field-hint hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-donate-upload" class="btn btn-primary" type="button" disabled data-i18n="btn_donate_upload">Eğitim Sunucusuna Gönder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- External Before / After Support Development Modal -->
+  <div id="external-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ext-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h3 id="ext-title" data-i18n="ext_title">Geliştirmeye Destek Ol — Öncesi / Sonrası Paylaş</h3>
+        <button id="btn-close-external" class="link-btn" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+
+      <p class="modal-intro" data-i18n="ext_intro">
+        Lightroom, Photoshop, Backscatter XTerminator veya elle temizlediğiniz sualtı fotoğraflarının öncesi/sonrası çiftlerini yükleyerek ücretsiz yapay zekanın eğitimine katkıda bulunun.
+      </p>
+
+      <div class="ai-why-box">
+        <strong data-i18n="why_ai_title">Neden fotoğraflarınıza ihtiyacımız var?</strong>
+        <ul>
+          <li data-i18n-html="why_ai_current_html"><b>Şu anki model (Kural tabanlı):</b> Sabit matematiksel kurallarla parlak lekeleri arar — bu yüzden bazen batık, mercan veya kabarcıkları yanlış seçebilir.</li>
+          <li data-i18n-html="why_ai_ml_html"><b>Yapay zeka destekli yeni model:</b> Gerçek sualtı fotoğraflarından öğrenerek batık, balık ve mercanı partikülden ayırır; çok daha az ayarla tek tıkta temiz sonuç verir.</li>
+        </ul>
+      </div>
+
+      <div class="privacy-box">
+        <strong data-i18n="donate_privacy_title">Gizlilik ve Telif Hakkı (Tamamen Bilgisayarınızda İşlenir):</strong>
+        <ul>
+          <li data-i18n-html="donate_priv_1_html"><b>Anonim veya isimli seçim sizin:</b> Anonim seçerseniz tüm EXIF tamamen silinir. İsimli seçerseniz yalnızca sahip/telif bilginiz (Artist, Copyright) korunur, GPS ve diğer tüm EXIF silinir ve adınız <b>Teşekkürler</b> sayfasında yer alır.</li>
+          <li data-i18n-html="donate_priv_2_html">Fotoğraf <b>en fazla 2400 px 8-bit JPEG</b> olarak küçültülür; tam çözünürlüklü orijinal dosyanız sizde kalır.</li>
+          <li data-i18n-html="ext_priv_3_html">Öncesi/sonrası farkından otomatik <code>mask.png</code> üretilir; fotoğraflarınız <b>uygulamayı geliştirmek dışında asla başka hiçbir amaçla kullanılmaz</b> ve yayınlanmaz.</li>
+        </ul>
+      </div>
+
+      <div class="pair-grid">
+        <div class="pair-col">
+          <div class="pair-col-head">
+            <span class="field-label" data-i18n="ext_before_label">1. Öncesi (Temizlenmemiş)</span>
+            <button id="btn-ext-clear-before" class="link-btn hidden" type="button" data-i18n="ext_clear_file">Kaldır</button>
+          </div>
+          <label id="ext-before-drop" class="pair-drop">
+            <input id="ext-before-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
+            <img id="ext-before-thumb" class="pair-thumb hidden" alt="" />
+            <div id="ext-before-placeholder" class="pair-placeholder">
+              <svg class="ico ico-accent pair-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V3M5 5.5 8 2.5l3 3"/><path d="M2.5 10.5v2A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
+              <span data-i18n="ext_pick_before">Öncesi fotoğrafı seç veya bırak</span>
+            </div>
+          </label>
+          <div id="ext-before-info" class="field-hint pair-info"></div>
+        </div>
+
+        <div class="pair-col">
+          <div class="pair-col-head">
+            <span class="field-label" data-i18n="ext_after_label">2. Sonrası (Temizlenmiş)</span>
+            <button id="btn-ext-clear-after" class="link-btn hidden" type="button" data-i18n="ext_clear_file">Kaldır</button>
+          </div>
+          <label id="ext-after-drop" class="pair-drop">
+            <input id="ext-after-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
+            <img id="ext-after-thumb" class="pair-thumb hidden" alt="" />
+            <div id="ext-after-placeholder" class="pair-placeholder">
+              <svg class="ico ico-accent pair-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10.5V3M5 5.5 8 2.5l3 3"/><path d="M2.5 10.5v2A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5v-2"/></svg>
+              <span data-i18n="ext_pick_after">Sonrası fotoğrafı seç veya bırak</span>
+            </div>
+          </label>
+          <div id="ext-after-info" class="field-hint pair-info"></div>
+        </div>
+      </div>
+
+      <div id="ext-pair-warn" class="warn-box hidden"></div>
+
+      <div class="modal-grid">
+        <div class="field-group">
+          <label class="field-label" for="ext-water" data-i18n="lbl_water_type">Ortam / Su Tipi</label>
+          <select id="ext-water" class="lr-select">
+            <option value="blue_water" data-i18n="water_blue">Mavi Su / Geniş Açı</option>
+            <option value="green_water" data-i18n="water_green">Yeşil / Bulanık Su</option>
+            <option value="wreck" data-i18n="water_wreck">Batık</option>
+            <option value="coral_macro" data-i18n="water_coral">Mercan / Makro</option>
+            <option value="blackwater" data-i18n="water_blackwater">Blackwater / Gece</option>
+            <option value="other" data-i18n="water_other">Diğer</option>
+          </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ext-tool" data-i18n="ext_lbl_cleaned_with">Nasıl Temizlendi?</label>
+          <select id="ext-tool" class="lr-select">
+            <option value="lightroom" data-i18n="ext_tool_lightroom">Adobe Lightroom</option>
+            <option value="photoshop" data-i18n="ext_tool_photoshop">Adobe Photoshop</option>
+            <option value="bsxt" data-i18n="ext_tool_bsxt">Backscatter XTerminator</option>
+            <option value="manual_other" data-i18n="ext_tool_other">Diğer Uygulama / Elle</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field-group">
+        <label class="field-label" for="ext-notes" data-i18n="lbl_notes">İsteğe Bağlı Notlar (flaş, ışık, lens)</label>
+        <input id="ext-notes" type="text" class="lr-select" maxlength="200" data-i18n-placeholder="ext_notes_placeholder" placeholder="ör. sadece backscatter silindi, renk düzenlemesi aynı, 16mm lens" />
+      </div>
+
+      <div class="attr-box">
+        <div class="attr-head">
+          <span class="field-label" data-i18n="attr_title">Gizlilik ve Katkı Tercihi</span>
+          <button id="btn-ext-view-thanks" class="link-btn" type="button" data-i18n="attr_view_thanks">Teşekkürler sayfası &rarr;</button>
+        </div>
+        <label class="attr-opt">
+          <input id="ext-anon-yes" type="radio" name="ext-anon" value="yes" checked />
+          <div>
+            <div class="attr-opt-title" data-i18n="attr_anon_title">Anonim kal</div>
+            <div class="attr-opt-desc" data-i18n="attr_anon_desc">İsim, telif ve GPS dahil tüm EXIF verileri tamamen silinir.</div>
+          </div>
+        </label>
+        <label class="attr-opt">
+          <input id="ext-anon-no" type="radio" name="ext-anon" value="no" />
+          <div>
+            <div class="attr-opt-title" data-i18n="attr_credit_title">Adımı ve telif bilgimi koru + Teşekkürler sayfasına ekle</div>
+            <div class="attr-opt-desc" data-i18n="attr_credit_desc">GPS ve kamera EXIF'i silinir; sahip/telif bilginiz korunur ve adınız Teşekkürler sayfasında yer alır.</div>
+          </div>
+        </label>
+        <div id="ext-name-wrap" class="field-group hidden">
+          <label class="field-label" for="ext-contrib-name" data-i18n="attr_name_label">Teşekkürler sayfasında görünecek adınız</label>
+          <input id="ext-contrib-name" type="text" class="lr-select" maxlength="60" data-i18n-placeholder="attr_name_placeholder" placeholder="Ad Soyad veya @instagram (boş bırakılırsa EXIF'ten alınır)" />
+        </div>
+      </div>
+
+      <label class="checkbox-row consent-row">
+        <input id="ext-consent" type="checkbox" />
+        <span data-i18n="ext_consent">Bu fotoğrafların bana ait olduğunu ve seçtiğim gizlilik tercihine göre küçültülmüş öncesi/sonrası kopyalarının yalnızca Gırgır uygulamasını geliştirmek amacıyla (başka hiçbir amaçla kullanılmadan, gizli tutularak) kullanılmasına izin verdiğimi onaylıyorum.</span>
+      </label>
+
+      <div id="ext-feedback" class="field-hint hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-ext-upload" class="btn btn-primary" type="button" disabled data-i18n="btn_donate_upload">Eğitim Sunucusuna Gönder</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- About & Thanks Modal -->
+  <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="brand">
+          <img src="/static/favicon.png?v=2" alt="" class="about-icon" onerror="this.style.display='none'" />
+          <div>
+            <div class="about-title-row">
+              <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
+              <span id="about-version-pill" class="version-pill">v0.3.0</span>
+            </div>
+            <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
+          </div>
+        </div>
+        <button id="btn-close-about" class="link-btn" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+
+      <div class="seg-group about-tabs" role="tablist">
+        <button id="tab-about-info" class="seg-btn active" type="button" role="tab" data-i18n="about_tab_info">Hakkında</button>
+        <button id="tab-about-thanks" class="seg-btn" type="button" role="tab" data-i18n="about_tab_thanks">Teşekkürler</button>
+      </div>
+
+      <div id="about-panel-info" class="about-panel">
+        <div class="about-tagline" data-i18n="about_tagline">
+          GIRGIR: %0 maliyetle yolun %90'ına götürür.
+        </div>
+
+        <p class="modal-intro" data-i18n="about_purpose">
+          Gırgır, sualtı fotoğrafçıları için geliştirilmiş ücretsiz, açık kaynaklı ve tamamen kendi bilgisayarınızda çalışan bir backscatter (askıda partikül) temizleme uygulamasıdır. Pahalı ticari eklentilere gerek kalmadan dalış fotoğraflarınızı 16-bit kaliteyi ve renk profilini koruyarak hızla temizlemeniz için tasarlanmıştır.
+        </p>
+
+        <div class="about-meta-grid">
+          <div class="about-meta-item">
+            <span class="about-meta-label" data-i18n="about_lbl_developer">Geliştirici</span>
+            <span class="about-meta-val">Hakkı Alp Tekin</span>
+          </div>
+          <div class="about-meta-item">
+            <span class="about-meta-label" data-i18n="about_lbl_copyright">Telif Hakkı</span>
+            <span class="about-meta-val">&copy; 2026 Hakkı Alp Tekin</span>
+          </div>
+          <div class="about-meta-item">
+            <span class="about-meta-label" data-i18n="about_lbl_license">Lisans</span>
+            <span class="about-meta-val" data-i18n="about_license_val">MIT Lisansı (Ücretsiz ve Açık Kaynak)</span>
+          </div>
+          <div class="about-meta-item">
+            <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
+            <span id="about-version" class="about-meta-val">v0.3.0</span>
+          </div>
+        </div>
+
+        <div class="ai-why-box">
+          <strong data-i18n="about_licenses_title">Lisans ve Açık Kaynak Bileşenleri</strong>
+          <ul>
+            <li data-i18n-html="about_lic_app_html"><b>Gırgır:</b> MIT Lisansı (&copy; 2026 Hakkı Alp Tekin) — atıf verilerek ücretsiz kullanılabilir, paylaşılabilir ve geliştirilebilir.</li>
+            <li data-i18n-html="about_lic_lama_html"><b>LaMa Onarım Modeli:</b> Apache 2.0 Lisansı (Samsung AI Center / Carve ONNX).</li>
+            <li data-i18n-html="about_lic_u2net_html"><b>U²-Net Özne Koruma Modeli:</b> Apache 2.0 Lisansı (Xuebin Qin vd. / rembg ONNX).</li>
+            <li data-i18n-html="about_lic_libs_html"><b>Kütüphaneler:</b> Python, OpenCV (Apache 2.0), ONNX Runtime (MIT), FastAPI &amp; Uvicorn (MIT/BSD), NumPy, SciPy, Pillow, tifffile.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="about-panel-thanks" class="about-panel hidden">
+        <div class="thanks-head">
+          <strong data-i18n="thanks_heading">Geliştirmeye Katkıda Bulunan Fotoğrafçılar</strong>
+          <button id="btn-thanks-refresh" class="link-btn" type="button" data-i18n="thanks_refresh">Yenile</button>
+        </div>
+
+        <p class="modal-intro" data-i18n="thanks_intro">
+          Ücretsiz backscatter yapay zekasının eğitilmesi için dalış fotoğraflarını paylaşarak Gırgır'ı geliştirmemize destek olan tüm sualtı fotoğrafçılarına gönülden teşekkürler!
+        </p>
+
+        <div id="thanks-loading" class="field-hint hidden" data-i18n="thanks_loading">Katkı sağlayanlar yükleniyor…</div>
+        <div id="thanks-empty" class="thanks-empty hidden" data-i18n="thanks_empty">Henüz listelenmiş fotoğrafçı yok — ilk katkıda bulunan siz olun!</div>
+        <div id="thanks-list" class="thanks-list hidden"></div>
+
+        <div class="field-hint" data-i18n="thanks_how">
+          Fotoğraf paylaşırken "Adımı ve telif bilgimi koru + Teşekkürler sayfasına ekle" seçeneğini işaretleyerek adınızı bu listeye ekleyebilirsiniz.
+        </div>
+      </div>
+
+      <div class="modal-actions modal-actions-spread">
+        <div style="display:flex;gap:7px">
+          <button id="btn-about-support" class="btn btn-ghost" type="button" data-i18n="btn_support_dev">Geliştirmeye Destek Ol</button>
+          <button id="btn-about-feedback" class="btn btn-ghost" type="button" data-i18n="btn_feedback">Geri Bildirim</button>
+        </div>
+        <button id="btn-about-ok" class="btn btn-primary" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="statusbar">
+    <span id="status-msg" data-i18n="status_ready">Hazır. Başlamak için bir sualtı fotoğrafı sürükleyip bırakın.</span>
+    <div class="status-right">
+      <span class="shortcuts" data-i18n-html="shortcuts_html">Kısayollar: <b>S</b> Özneyi Koru &middot; <b>I</b> Partikül Seç &middot; <b>M</b> Maske &middot; <b>Boşluk</b> Kaydır &middot; <b>P</b> Koru &middot; <b>A</b> Ekle &middot; <b>[ ]</b> Boyut &middot; <b>\</b> Öncesi</span>
+      <button id="btn-footer-about" class="creator-badge creator-btn" type="button" data-i18n="creator_credit" data-i18n-title="btn_about_tip">Geliştirici: Hakkı Alp Tekin</button>
+    </div>
+  </footer>
+
+  <script src="/static/i18n.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

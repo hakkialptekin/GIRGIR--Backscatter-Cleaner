@@ -1,0 +1,936 @@
+"""End-to-end automated tests for Backscatter Cleaner (I/O, detector, healer, API)."""
+
+from __future__ import annotations
+
+import io
+import json
+import re
+import zipfile
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+import tifffile
+from fastapi.testclient import TestClient
+from PIL import Image
+from PIL.ExifTags import Base as ExifBase, IFD as ExifIFD
+
+from backscatter_cleaner.detector import ClassicalBackscatterDetector
+from backscatter_cleaner.donate import build_donation_bundle, build_external_pair_bundle, extract_owner_only_exif
+from backscatter_cleaner.eyedropper import extract_spot_sample, match_similar_spots
+from backscatter_cleaner.healer import BackscatterHealer, HealParams, is_lama_available
+from backscatter_cleaner.io_utils import ImageData, load_image, save_image
+from backscatter_cleaner.mask_ops import MaskParams, build_mask
+from backscatter_cleaner.pipeline import clean_photo
+from backscatter_cleaner.server import create_app
+from backscatter_cleaner.updater import is_newer_version, parse_release_payload
+
+
+def _make_synthetic_underwater_scene(
+    h: int = 512,
+    w: int = 640,
+    seed: int = 123,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Generate (clean_rgb, dirty_rgb, gt_mask_bool) simulating strobe backscatter in blue water."""
+    rng = np.random.default_rng(seed)
+
+    # Deep blue-to-cyan underwater gradient
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    r = 0.04 + 0.05 * (1.0 - yy) + 0.015 * np.sin(xx * np.pi)
+    g = 0.16 + 0.18 * (1.0 - yy) + 0.03 * np.cos(xx * np.pi)
+    b = 0.28 + 0.26 * (1.0 - yy) + 0.02 * xx
+    clean = np.stack([r, g, b], axis=-1).astype(np.float32)
+
+    # Add a textured coral-like rock patch in the bottom-right corner
+    cy0 = int(h * 0.66)
+    cx0 = int(w * 0.62)
+    clean[cy0:, cx0:, 0] += 0.22
+    clean[cy0:, cx0:, 1] += 0.10
+    clean[cy0:, cx0:, 2] -= 0.08
+    coral_tex = rng.normal(0.0, 0.03, size=(h - cy0, w - cx0, 3)).astype(np.float32)
+    coral_tex = cv2.GaussianBlur(coral_tex, (5, 5), 1.0)
+    clean[cy0:, cx0:] += coral_tex
+
+    # Realistic ISO sensor grain across the whole photo
+    grain = rng.normal(0.0, 0.01, size=(h, w, 3)).astype(np.float32)
+    clean = np.clip(clean + grain, 0.0, 1.0)
+
+    dirty = clean.copy()
+    gt_mask = np.zeros((h, w), dtype=bool)
+
+    # Place distinct multi-scale backscatter spots: fine silt, medium snow, and large soft bokeh
+    spots = [
+        # (cx, cy, radius, intensity)
+        (90, 80, 2, 0.65),
+        (140, 110, 3, 0.72),
+        (220, 95, 5, 0.60),
+        (310, 140, 8, 0.55),
+        (450, 100, 12, 0.45),
+        (180, 260, 22, 0.34),  # Soft bokeh orb
+        (350, 240, 6, 0.68),
+        (500, 220, 4, 0.70),
+        (120, 380, 9, 0.50),
+        (270, 410, 3, 0.65),
+    ]
+    Y, X = np.ogrid[:h, :w]
+    for cx, cy, rad, inten in spots:
+        dist2 = ((X - cx) ** 2 + (Y - cy) ** 2).astype(np.float32)
+        sigma = max(1.0, rad * 0.58)
+        blob = np.exp(-dist2 / (2.0 * sigma * sigma)) * inten
+        # Warm-white strobe tint
+        tint = np.array([0.96, 0.99, 1.00], dtype=np.float32)[None, None, :]
+        dirty = np.clip(dirty + blob[:, :, None] * tint, 0.0, 1.0)
+        gt_mask |= blob > 0.06
+
+    return clean, dirty, gt_mask
+
+
+def test_16bit_tiff_roundtrip_preserves_depth_and_icc(tmp_path: Path):
+    clean, _, _ = _make_synthetic_underwater_scene(128, 160)
+    fake_icc = b"FAKE_ICC_PROFILE_BYTES_1234567890"
+    src_img = ImageData(rgb=clean, bit_depth=16, source_format="TIFF", icc_profile=fake_icc)
+
+    out_path = tmp_path / "test_16bit.tif"
+    save_image(src_img, out_path, preserve_exiftool=False)
+
+    reloaded = load_image(out_path)
+    assert reloaded.bit_depth == 16
+    assert reloaded.source_format == "TIFF"
+    assert reloaded.icc_profile == fake_icc
+    assert reloaded.rgb.shape == clean.shape
+    # 16-bit quantization error must be < 1 / 65535
+    assert float(np.max(np.abs(reloaded.rgb - clean))) < 1e-4
+
+    with tifffile.TiffFile(out_path) as tif:
+        assert tif.pages[0].dtype == np.uint16
+
+
+def test_classical_detector_and_mask_brushes():
+    _, dirty, gt_mask = _make_synthetic_underwater_scene()
+    det = ClassicalBackscatterDetector()
+    res = det.detect(dirty)
+
+    assert res.prob_map.shape == dirty.shape[:2]
+    assert res.prob_map.dtype == np.float32
+    assert 0.0 <= float(res.prob_map.min()) <= float(res.prob_map.max()) <= 1.0
+
+    params = MaskParams(sensitivity=0.55, min_spot_area=3, roundness=0.2, halo_px=3)
+    mask, stats = build_mask(res.prob_map, res.bg_luma, params)
+
+    assert stats.spot_count >= 8  # Should catch almost all 10 injected spots
+    # Check recall on GT spots
+    recall = float(np.count_nonzero((mask > 127) & gt_mask)) / float(np.count_nonzero(gt_mask))
+    assert recall >= 0.70, f"Expected >= 0.70 recall on synthetic spots, got {recall:.2f}"
+    # Check false positive rate on clean pixels is very small
+    clean_fp = float(np.count_nonzero((mask > 127) & (~gt_mask))) / float(np.count_nonzero(~gt_mask))
+    assert clean_fp < 0.05, f"False positive area too high: {clean_fp:.3f}"
+
+    # Verify Protect Brush strictly suppresses pixels even after halo dilation
+    protect = np.zeros(dirty.shape[:2], dtype=np.uint8)
+    protect[120:160, 290:330] = 255  # Covers spot at (310, 140)
+    add = np.zeros(dirty.shape[:2], dtype=np.uint8)
+    add[20:35, 20:35] = 255  # Manual add patch
+
+    mask_brushed, _ = build_mask(res.prob_map, res.bg_luma, params, protect_mask=protect, add_mask=add)
+    assert np.count_nonzero(mask_brushed[120:160, 290:330]) == 0
+    assert np.all(mask_brushed[20:35, 20:35] == 255)
+
+
+def test_healer_reduces_backscatter_and_preserves_clean_pixels():
+    clean, dirty, gt_mask = _make_synthetic_underwater_scene()
+    det = ClassicalBackscatterDetector()
+    res = det.detect(dirty)
+    mask, _ = build_mask(res.prob_map, res.bg_luma, MaskParams(sensitivity=0.55, halo_px=3))
+
+    healer = BackscatterHealer()
+    method = "hybrid" if is_lama_available() else "telea"
+    healed, stats = healer.heal(dirty, mask, params=HealParams(method=method, grain_match=0.6))
+
+    assert stats.method_used == method
+    assert stats.patches_processed >= 1
+    if method == "hybrid":
+        assert stats.telea_patches >= 1
+        assert stats.lama_patches >= 1
+
+    # Error inside GT backscatter regions should drop dramatically
+    mae_before = float(np.mean(np.abs(dirty[gt_mask] - clean[gt_mask])))
+    mae_after = float(np.mean(np.abs(healed[gt_mask] - clean[gt_mask])))
+    assert mae_after < mae_before * 0.25, f"Expected >75% error drop: before={mae_before:.4f}, after={mae_after:.4f}"
+
+    # Far-away clean pixels (>15 px from any mask) must be bit-for-bit untouched
+    far_clean = cv2.dilate(mask, np.ones((31, 31), np.uint8)) == 0
+    assert float(np.max(np.abs(healed[far_clean] - dirty[far_clean]))) == 0.0
+
+
+def test_cli_clean_photo_end_to_end(tmp_path: Path):
+    _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
+    in_path = tmp_path / "dive.tif"
+    out_path = tmp_path / "dive_clean.tif"
+    mask_path = tmp_path / "dive_mask.png"
+
+    save_image(ImageData(rgb=dirty, bit_depth=16, source_format="TIFF"), in_path, preserve_exiftool=False)
+    summary = clean_photo(
+        in_path,
+        out_path,
+        heal_params=HealParams(method="lama" if is_lama_available() else "telea"),
+        save_mask_path=mask_path,
+    )
+    assert out_path.exists()
+    assert mask_path.exists()
+    assert summary["bit_depth"] == 16
+    assert summary["spots_detected"] >= 5
+
+
+def test_web_studio_api_flow():
+    _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+
+    r_status = client.get("/api/status")
+    assert r_status.status_code == 200
+    assert any(d["id"] == "classical" for d in r_status.json()["detectors"])
+
+    r_up = client.post(
+        "/api/upload",
+        files={"file": ("reef.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    )
+    assert r_up.status_code == 200
+    sid = r_up.json()["session_id"]
+
+    r_mask = client.post(f"/api/session/{sid}/mask", json={"sensitivity": 0.55, "halo_px": 3})
+    assert r_mask.status_code == 200
+    assert r_mask.headers["content-type"] == "image/png"
+    assert int(r_mask.headers["x-spot-count"]) >= 5
+
+    r_heal = client.post(
+        f"/api/session/{sid}/heal",
+        json={"sensitivity": 0.55, "halo_px": 3, "method": "hybrid" if is_lama_available() else "telea"},
+    )
+    assert r_heal.status_code == 200
+    assert r_heal.json()["patches_processed"] >= 1
+
+    r_exp = client.get(f"/api/session/{sid}/export?fmt=tiff16")
+    assert r_exp.status_code == 200
+    assert r_exp.headers["content-type"] == "image/tiff"
+
+    r_exp_mask = client.post(f"/api/session/{sid}/export-mask", json={"sensitivity": 0.55})
+    assert r_exp_mask.status_code == 200
+    assert r_exp_mask.headers["content-type"] == "image/png"
+
+    r_redet = client.post(f"/api/session/{sid}/redetect?detector=classical")
+    assert r_redet.status_code == 200
+    assert r_redet.json()["detector"] == "classical_multiscale"
+
+    r_rev = client.post(f"/api/session/{sid}/revert")
+    assert r_rev.status_code == 200
+    assert client.get(f"/api/session/{sid}/cleaned").status_code == 404
+
+    # Eyedropper API flow: click near spot (220, 95) -> match similar -> heal -> delete -> clear
+    r_samp = client.post(f"/api/session/{sid}/sample", json={"nx": 222 / 480.0, "ny": 97 / 384.0})
+    assert r_samp.status_code == 200
+    samp_id = r_samp.json()["sample"]["id"]
+    assert len(r_samp.json()["samples"]) == 1
+
+    r_eye_mask = client.post(
+        f"/api/session/{sid}/mask",
+        json={"use_eyedropper": True, "eyedropper_tolerance": 0.45, "halo_px": 3},
+    )
+    assert r_eye_mask.status_code == 200
+    assert int(r_eye_mask.headers["x-spot-count"]) >= 3
+
+    r_del = client.delete(f"/api/session/{sid}/samples/{samp_id}")
+    assert r_del.status_code == 200
+    assert r_del.json()["samples"] == []
+
+    r_clr = client.post(f"/api/session/{sid}/samples/clear")
+    assert r_clr.status_code == 200
+
+
+def test_eyedropper_snaps_and_matches_similar_spots_only():
+    _, dirty, _ = _make_synthetic_underwater_scene(512, 640)
+    h, w = dirty.shape[:2]
+
+    # Inject a bright vivid orange coral polyp of similar size — white backscatter eyedropper should ignore it!
+    cv2.circle(dirty, (540, 380), 6, (0.95, 0.35, 0.05), -1)
+
+    det = ClassicalBackscatterDetector().detect(dirty)
+    # Click 3 px off-center from white backscatter spot at (220, 95)
+    samp = extract_spot_sample(
+        dirty,
+        nx=223.0 / (w - 1),
+        ny=98.0 / (h - 1),
+        sample_id="s1",
+        local_sigma_map=det.local_sigma,
+    )
+
+    # Should snap within 3 px of true peak (220, 95)
+    snap_x = samp.nx * (w - 1)
+    snap_y = samp.ny * (h - 1)
+    assert abs(snap_x - 220) <= 3.5 and abs(snap_y - 95) <= 3.5
+    assert samp.delta_luma > 0.25
+
+    mask, stats = match_similar_spots(
+        dirty,
+        [samp],
+        tolerance=0.45,
+        halo_px=3,
+        local_sigma_work=det.local_sigma,
+    )
+    # Should match multiple similar white backscatter spots across the blue water
+    assert stats.spot_count >= 5
+    assert mask[95, 220] == 255  # Clicked spot itself
+    assert mask[240, 350] == 255  # Similar medium white speck elsewhere
+    assert mask[220, 500] == 255  # Another similar speck across the frame
+    # Must NOT grab the vivid orange polyp or the crusty coral corner
+    assert mask[380, 540] == 0
+    assert stats.coverage_pct < 4.0
+
+
+def test_donation_bundle_strips_exif_and_enforces_consent(monkeypatch):
+    clean, dirty, gt_mask = _make_synthetic_underwater_scene(320, 400)
+    mask_u8 = (gt_mask.astype(np.uint8)) * 255
+
+    # Build rich source EXIF with sensitive tags (Make, Model, DateTime, BodySerial, GPS)
+    # AND photographer ownership tags (Artist, Copyright, CameraOwnerName).
+    src_exif = Image.Exif()
+    src_exif[ExifBase.Artist] = "Hakki Alp Tekin"
+    src_exif[40093] = ("Hakkı Alp Tekin" + "\x00").encode("utf-16le")
+    src_exif[ExifBase.Copyright] = "(c) 2026 Hakki Alp Tekin"
+    src_exif[ExifBase.Make] = "Sony"
+    src_exif[ExifBase.Model] = "ILCE-7M4"
+    src_exif[ExifBase.DateTime] = "2026:05:10 11:22:33"
+    src_exif.get_ifd(ExifIFD.Exif)[ExifBase.CameraOwnerName] = "Hakki Alp Tekin"
+    src_exif.get_ifd(ExifIFD.Exif)[ExifBase.BodySerialNumber] = "SECRET-SN-12345"
+    src_exif.get_ifd(ExifIFD.GPSInfo)[1] = "N"
+    src_exif_bytes = src_exif.tobytes()
+
+    # A. Credited mode (anonymous=False) -> preserves ONLY owner/copyright EXIF + records contributor name
+    bundle = build_donation_bundle(
+        before_rgb=dirty,
+        full_mask_u8=mask_u8,
+        after_rgb=clean,
+        include_after=True,
+        water_type="wreck",
+        rating="brush_refined",
+        had_brush_edits=True,
+        used_eyedropper=True,
+        notes="test dive",
+        source_exif_bytes=src_exif_bytes,
+        anonymous=False,
+    )
+    zip_bytes = bundle.to_zip_bytes()
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        names = set(zf.namelist())
+        assert {"before.jpg", "mask.png", "after.jpg", "meta.json"} <= names
+        meta = json.loads(zf.read("meta.json").decode("utf-8"))
+        assert meta["consent"]["accepted"] is True
+        assert meta["contributor"]["anonymous"] is False
+        assert meta["contributor"]["display_name"] == "Hakkı Alp Tekin"
+        assert meta["image"]["exif_stripped_except_owner"] is True
+        assert meta["image"]["owner_exif_preserved"] is True
+        assert meta["labels"]["water_type"] == "wreck"
+        assert meta["labels"]["had_brush_edits"] is True
+
+        # Verify donated JPEG preserves ONLY owner/copyright EXIF and strips Make/Model/Serial/DateTime/GPS/ICC
+        for fname in ("before.jpg", "after.jpg"):
+            with Image.open(io.BytesIO(zf.read(fname))) as im:
+                assert "icc_profile" not in im.info
+                ex = im.getexif()
+                assert ExifBase.Artist in ex
+                assert ex.get(ExifBase.Copyright) == "(c) 2026 Hakki Alp Tekin"
+                # Full Unicode Turkish name preserved in XPAuthor (40093)
+                xp_raw = ex.get(40093)
+                assert isinstance(xp_raw, bytes)
+                assert xp_raw.decode("utf-16le").rstrip("\x00") == "Hakkı Alp Tekin"
+                assert ex.get_ifd(ExifIFD.Exif).get(ExifBase.CameraOwnerName) == "Hakki Alp Tekin"
+                # Sensitive fields MUST be stripped
+                assert ExifBase.Make not in ex
+                assert ExifBase.Model not in ex
+                assert ExifBase.DateTime not in ex
+                assert ExifBase.BodySerialNumber not in ex.get_ifd(ExifIFD.Exif)
+                assert len(ex.get_ifd(ExifIFD.GPSInfo)) == 0
+
+    # B. Anonymous mode (anonymous=True) -> strips ALL EXIF including Artist & Copyright!
+    anon_bundle = build_donation_bundle(
+        before_rgb=dirty,
+        full_mask_u8=mask_u8,
+        after_rgb=clean,
+        include_after=True,
+        source_exif_bytes=src_exif_bytes,
+        anonymous=True,
+        contributor_name="Should Be Ignored",
+    )
+    assert anon_bundle.meta["contributor"]["anonymous"] is True
+    assert anon_bundle.meta["contributor"]["display_name"] == ""
+    assert anon_bundle.meta["image"]["exif_stripped_all"] is True
+    assert anon_bundle.meta["image"]["owner_exif_preserved"] is False
+    for raw_jpg in (anon_bundle.before_jpg, anon_bundle.after_jpg):
+        assert raw_jpg is not None
+        with Image.open(io.BytesIO(raw_jpg)) as im:
+            assert len(im.getexif()) == 0
+            assert "icc_profile" not in im.info
+
+    # Photo with NO owner tags (only Make + GPS) -> zero EXIF tags in output
+    no_owner_exif = Image.Exif()
+    no_owner_exif[ExifBase.Make] = "Nikon"
+    no_owner_exif.get_ifd(ExifIFD.GPSInfo)[1] = "N"
+    assert extract_owner_only_exif(no_owner_exif.tobytes()) is None
+
+    # Verify API enforces explicit consent and streams valid zip preserving owner while stripping GPS/Make
+    im_dirty = Image.fromarray(np.round(dirty * 255.0).astype(np.uint8), mode="RGB")
+    jpg_buf = io.BytesIO()
+    im_dirty.save(jpg_buf, format="JPEG", quality=95, exif=src_exif_bytes)
+    client = TestClient(create_app())
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("wreck.jpg", io.BytesIO(jpg_buf.getvalue()), "image/jpeg")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Missing consent -> rejected (400)
+    r_no = client.post(f"/api/session/{sid}/donate", json={"consent_accepted": False, "mode": "upload"})
+    assert r_no.status_code == 400
+
+    # Download/local modes are disabled -> rejected (400)
+    r_dl = client.post(f"/api/session/{sid}/donate", json={"consent_accepted": True, "mode": "download"})
+    assert r_dl.status_code == 400
+    r_loc = client.post(f"/api/session/{sid}/donate", json={"consent_accepted": True, "mode": "local"})
+    assert r_loc.status_code == 400
+
+    # Accepted consent with server upload configured -> uploads scrubbed bundle with owner preserved
+    import backscatter_cleaner.server as srv_mod
+
+    monkeypatch.setenv("BACKSCATTER_DONATE_URL", "https://collector.example/upload")
+    captured = []
+    monkeypatch.setattr(
+        srv_mod,
+        "upload_donation_bundle",
+        lambda b, url: (captured.append((b, url)) or {"status": "accepted"}),
+    )
+    # 1. Anonymous upload -> strips ALL EXIF
+    r_anon = client.post(
+        f"/api/session/{sid}/donate",
+        json={"consent_accepted": True, "water_type": "wreck", "rating": "great", "anonymous": True, "mode": "upload"},
+    )
+    assert r_anon.status_code == 200
+    assert len(captured) == 1
+    with Image.open(io.BytesIO(captured[0][0].before_jpg)) as im:
+        assert len(im.getexif()) == 0
+
+    # 2. Credited upload -> keeps owner/copyright & strips GPS/Make + records contributor name
+    r_ok = client.post(
+        f"/api/session/{sid}/donate",
+        json={
+            "consent_accepted": True,
+            "water_type": "wreck",
+            "rating": "great",
+            "anonymous": False,
+            "contributor_name": "Hakkı Alp Tekin",
+            "mode": "upload",
+        },
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "uploaded"
+    assert len(captured) == 2
+    up_bundle, up_url = captured[1]
+    assert up_url == "https://collector.example/upload"
+    assert up_bundle.meta["contributor"]["anonymous"] is False
+    assert up_bundle.meta["contributor"]["display_name"] == "Hakkı Alp Tekin"
+    with Image.open(io.BytesIO(up_bundle.before_jpg)) as im:
+        ex = im.getexif()
+        assert ex.get(ExifBase.Copyright) == "(c) 2026 Hakki Alp Tekin"
+        assert ExifBase.Make not in ex
+        assert len(ex.get_ifd(ExifIFD.GPSInfo)) == 0
+
+    # Verify /api/thanks endpoint responds cleanly offline
+    monkeypatch.setenv("BACKSCATTER_DONATE_URL", "")
+    r_thanks = client.get("/api/thanks")
+    assert r_thanks.status_code == 200
+    assert "contributors" in r_thanks.json()
+
+
+def test_updater_version_comparison_and_endpoint():
+    assert is_newer_version("v0.3.0", "0.2.0") is True
+    assert is_newer_version("v0.2.1", "0.2.0") is True
+    assert is_newer_version("v0.2.0", "0.2.0") is False
+    assert is_newer_version("v0.1.9", "0.2.0") is False
+
+    parsed = parse_release_payload(
+        {
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/example/backscatter-cleaner/releases/tag/v0.4.0",
+            "body": "Better bokeh detection",
+            "assets": [
+                {
+                    "name": "Girgir-Setup.exe",
+                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-Setup.exe",
+                    "size": 52345678,
+                },
+                {
+                    "name": "Girgir-Windows-Portable.zip",
+                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-Windows-Portable.zip",
+                    "size": 51345678,
+                },
+                {
+                    "name": "detector_v2.onnx",
+                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/detector_v2.onnx",
+                    "size": 25000000,
+                },
+            ],
+        },
+        current_version="0.2.0",
+    )
+    assert parsed["update_available"] is True
+    assert parsed["latest_version"] == "0.4.0"
+    assert parsed["download_url"].endswith("Girgir-Setup.exe")
+    assert len(parsed["detector_models"]) == 1
+
+    client = TestClient(create_app())
+    r = client.get("/api/update/check")
+    assert r.status_code == 200
+    assert "current_version" in r.json()
+
+    # Verify default index.html serves Turkish as default with i18n.js included
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert 'lang="tr"' in r_home.text
+    assert "/static/i18n.js" in r_home.text
+
+
+def test_i18n_tr_and_en_keys_complete():
+    root = Path(__file__).resolve().parents[1]
+    i18n_src = (root / "web" / "i18n.js").read_text(encoding="utf-8")
+    html_src = (root / "web" / "index.html").read_text(encoding="utf-8")
+    js_src = (root / "web" / "app.js").read_text(encoding="utf-8")
+
+    tr_block = i18n_src.split("tr: {", 1)[1].split("en: {", 1)[0]
+    en_block = i18n_src.split("en: {", 1)[1].split("};", 1)[0]
+    tr_keys = set(re.findall(r"^\s+([a-z0-9_]+):", tr_block, re.M))
+    en_keys = set(re.findall(r"^\s+([a-z0-9_]+):", en_block, re.M))
+
+    used = set(re.findall(r'data-i18n(?:-[a-z]+)?="([a-z0-9_]+)"', html_src))
+    used |= set(re.findall(r'\bt\("([a-z0-9_]+)"', js_src))
+
+    assert len(used) >= 80
+    assert not (used - tr_keys), f"Missing Turkish translations: {sorted(used - tr_keys)}"
+    assert not (used - en_keys), f"Missing English translations: {sorted(used - en_keys)}"
+    assert tr_keys == en_keys, f"TR/EN key mismatch: tr-en={tr_keys - en_keys}, en-tr={en_keys - tr_keys}"
+
+    # Verify every DOM element ID referenced by web/app.js exists in web/index.html
+    html_ids = set(re.findall(r'id="([^"]+)"', html_src))
+    js_ids = set(re.findall(r'\$\("([a-z0-9-]+)"\)', js_src))
+    assert not (js_ids - html_ids), f"Missing HTML element IDs referenced in app.js: {sorted(js_ids - html_ids)}"
+
+
+def test_feedback_endpoint_with_optional_scrubbed_photo(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BACKSCATTER_DONATE_URL", "")
+    monkeypatch.setenv("BACKSCATTER_FEEDBACK_URL", "")
+    client = TestClient(create_app())
+
+    # Too-short message -> rejected (400)
+    r_bad = client.post("/api/feedback", json={"category": "bug", "message": "hi"})
+    assert r_bad.status_code == 400
+
+    # Upload a photo and submit feedback with optional EXIF-scrubbed photo attached
+    _, dirty, _ = _make_synthetic_underwater_scene(256, 320)
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("dive.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    r_fb = client.post(
+        "/api/feedback",
+        json={
+            "session_id": sid,
+            "category": "quality",
+            "message": "Missed a faint bokeh spot in the top left corner.",
+            "contact": "@diver_test",
+            "include_diagnostics": True,
+            "attach_photo": True,
+            "lang": "tr",
+            "healer": "hybrid",
+        },
+    )
+    assert r_fb.status_code == 200
+    body = r_fb.json()
+    assert body["status"] == "saved_local"
+    assert body["attached_photo"] is True
+
+    saved_dir = Path(body["path"])
+    assert (saved_dir / "feedback.json").exists()
+    assert (saved_dir / "photo_bundle.zip").exists()
+    fb_data = json.loads((saved_dir / "feedback.json").read_text(encoding="utf-8"))
+    assert fb_data["category"] == "quality"
+    assert fb_data["diagnostics"]["lang"] == "tr"
+    assert fb_data["has_photo_attachment"] is True
+
+
+def test_external_before_after_donation_flow(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path))
+    clean, dirty, gt_mask = _make_synthetic_underwater_scene(320, 400)
+
+    # 1. Direct packager test: resizing + auto diff-mask + EXIF/ICC stripping + tone-shift resilience
+    # Simulate Before at 400x320 and After exported slightly smaller at 300x240 with mild WB/exposure tweak
+    after_small = cv2.resize(clean, (300, 240), interpolation=cv2.INTER_AREA)
+    after_graded = np.clip(after_small * 1.06 + 0.02, 0.0, 1.0).astype(np.float32)
+
+    bundle = build_external_pair_bundle(
+        before_rgb=dirty,
+        after_rgb=after_graded,
+        water_type="blue_water",
+        cleaned_with="lightroom",
+        notes="cleaned manually in LR",
+        max_dim=260,
+    )
+    assert max(bundle.width, bundle.height) == 260
+    assert bundle.meta["source"] == "external_pair"
+    assert bundle.meta["labels"]["cleaned_with"] == "lightroom"
+    assert bundle.meta["labels"]["diff_mask_auto_derived"] is True
+    assert bundle.meta["labels"]["tone_shift_detected"] is True
+    assert bundle.after_jpg is not None
+
+    with zipfile.ZipFile(io.BytesIO(bundle.to_zip_bytes()), "r") as zf:
+        assert {"before.jpg", "after.jpg", "mask.png", "meta.json"} <= set(zf.namelist())
+        for name in ("before.jpg", "after.jpg"):
+            with Image.open(io.BytesIO(zf.read(name))) as im:
+                assert im.size == (bundle.width, bundle.height)
+                assert len(im.getexif()) == 0
+                assert "icc_profile" not in im.info
+        mask_arr = cv2.imdecode(np.frombuffer(zf.read("mask.png"), np.uint8), cv2.IMREAD_GRAYSCALE)
+        assert mask_arr.shape == (bundle.height, bundle.width)
+        gt_s = cv2.resize(gt_mask.astype(np.uint8), (bundle.width, bundle.height), interpolation=cv2.INTER_NEAREST) > 0
+        recall = float(np.count_nonzero((mask_arr > 127) & gt_s)) / max(1, int(np.count_nonzero(gt_s)))
+        assert recall >= 0.65, f"Expected derived diff mask to capture removed spots, got recall={recall:.2f}"
+
+    # Reject mismatched aspect ratio & identical images
+    with pytest.raises(ValueError, match="aspect_mismatch"):
+        build_external_pair_bundle(dirty, clean[:200, :400])
+    with pytest.raises(ValueError, match="identical_images"):
+        build_external_pair_bundle(dirty, dirty.copy())
+
+    # 2. FastAPI endpoint tests (/api/donate/external) with EXIF-tagged JPEGs
+    def _jpeg_with_exif(rgb_f32: np.ndarray, include_owner: bool = True) -> bytes:
+        im = Image.fromarray(np.round(np.clip(rgb_f32, 0.0, 1.0) * 255.0).astype(np.uint8), mode="RGB")
+        exif = Image.Exif()
+        exif[ExifBase.Make] = "UnderwaterCameraTest"
+        exif.get_ifd(ExifIFD.GPSInfo)[1] = "N"
+        if include_owner:
+            exif[ExifBase.Artist] = "Diver Photographer"
+            exif[ExifBase.Copyright] = "(c) 2026 Diver Photographer"
+        buf = io.BytesIO()
+        im.save(buf, format="JPEG", quality=95, exif=exif.tobytes())
+        return buf.getvalue()
+
+    before_bytes = _jpeg_with_exif(dirty, include_owner=True)
+    after_bytes = _jpeg_with_exif(clean, include_owner=False)  # After missing owner should inherit from Before
+    wrong_crop_bytes = _jpeg_with_exif(clean[:180, :400])
+
+    client = TestClient(create_app())
+
+    # Missing consent -> 400
+    r_no_consent = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("b.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("a.jpg", io.BytesIO(after_bytes), "image/jpeg"),
+        },
+        data={"consent_accepted": "false", "mode": "upload"},
+    )
+    assert r_no_consent.status_code == 400
+
+    # Aspect ratio mismatch -> 400
+    r_mismatch = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("b.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("a.jpg", io.BytesIO(wrong_crop_bytes), "image/jpeg"),
+        },
+        data={"consent_accepted": "true", "mode": "upload"},
+    )
+    assert r_mismatch.status_code == 400
+    assert "aspect_mismatch" in r_mismatch.json()["detail"]
+
+    # Identical files -> 400
+    r_same = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("b.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("a.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+        },
+        data={"consent_accepted": "true", "mode": "upload"},
+    )
+    assert r_same.status_code == 400
+    assert "identical_images" in r_same.json()["detail"]
+
+    # Download / local zip modes are disabled -> 400
+    r_zip = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("before_dive.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("after_dive.jpg", io.BytesIO(after_bytes), "image/jpeg"),
+        },
+        data={"consent_accepted": "true", "mode": "download"},
+    )
+    assert r_zip.status_code == 400
+
+    r_loc = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("before_dive.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("after_dive.jpg", io.BytesIO(after_bytes), "image/jpeg"),
+        },
+        data={"consent_accepted": "true", "mode": "local"},
+    )
+    assert r_loc.status_code == 400
+
+    # Upload mode -> uploads owner-preserving, GPS-stripped bundle to configured server URL
+    uploaded_calls = []
+    import backscatter_cleaner.server as srv_mod
+
+    monkeypatch.setenv("BACKSCATTER_DONATE_URL", "https://collector.example/upload")
+    monkeypatch.setattr(
+        srv_mod,
+        "upload_donation_bundle",
+        lambda b, url: (uploaded_calls.append((b, url)) or {"status": "accepted"}),
+    )
+    # 1. Anonymous external upload -> ALL EXIF stripped
+    r_up_anon = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("before_dive.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("after_dive.jpg", io.BytesIO(after_bytes), "image/jpeg"),
+        },
+        data={
+            "consent_accepted": "true",
+            "water_type": "wreck",
+            "cleaned_with": "bsxt",
+            "anonymous": "true",
+            "mode": "upload",
+        },
+    )
+    assert r_up_anon.status_code == 200
+    assert len(uploaded_calls) == 1
+    assert uploaded_calls[0][0].meta["contributor"]["anonymous"] is True
+    for raw_jpg in (uploaded_calls[0][0].before_jpg, uploaded_calls[0][0].after_jpg):
+        assert raw_jpg is not None
+        with Image.open(io.BytesIO(raw_jpg)) as im:
+            assert len(im.getexif()) == 0
+
+    # 2. Credited external upload -> owner/copyright preserved, GPS/Make stripped, name recorded for Thanks
+    r_up = client.post(
+        "/api/donate/external",
+        files={
+            "before_file": ("before_dive.jpg", io.BytesIO(before_bytes), "image/jpeg"),
+            "after_file": ("after_dive.jpg", io.BytesIO(after_bytes), "image/jpeg"),
+        },
+        data={
+            "consent_accepted": "true",
+            "water_type": "wreck",
+            "cleaned_with": "bsxt",
+            "anonymous": "false",
+            "contributor_name": "",
+            "mode": "upload",
+        },
+    )
+    assert r_up.status_code == 200
+    assert r_up.json()["status"] == "uploaded"
+    assert len(uploaded_calls) == 2
+    ext_bundle, ext_url = uploaded_calls[1]
+    assert ext_url == "https://collector.example/upload"
+    assert ext_bundle.meta["source"] == "external_pair"
+    assert ext_bundle.meta["labels"]["cleaned_with"] == "bsxt"
+    assert ext_bundle.meta["contributor"]["anonymous"] is False
+    assert ext_bundle.meta["contributor"]["display_name"] == "Diver Photographer"
+    assert ext_bundle.meta["image"]["exif_stripped_except_owner"] is True
+    assert ext_bundle.meta["image"]["owner_exif_preserved"] is True
+    for raw_jpg in (ext_bundle.before_jpg, ext_bundle.after_jpg):
+        assert raw_jpg is not None
+        with Image.open(io.BytesIO(raw_jpg)) as im:
+            ex = im.getexif()
+            assert ex.get(ExifBase.Artist) == "Diver Photographer"
+            assert ex.get(ExifBase.Copyright) == "(c) 2026 Diver Photographer"
+            assert ExifBase.Make not in ex
+            assert len(ex.get_ifd(ExifIFD.GPSInfo)) == 0
+
+
+def test_mask_rejects_diagonal_streak_and_keeps_circle():
+    prob = np.zeros((200, 200), dtype=np.float32)
+    bg = np.full((200, 200), 0.2, dtype=np.float32)
+    # 45-degree diagonal streak (high axis-aligned bbox aspect, very low rotated aspect)
+    cv2.line(prob, (20, 20), (110, 110), 0.95, thickness=4)
+    # Circular spot
+    cv2.circle(prob, (150, 60), 9, 0.95, -1)
+
+    mask, stats = build_mask(
+        prob,
+        bg,
+        MaskParams(sensitivity=0.55, min_spot_area=3, roundness=0.25, halo_px=2),
+    )
+    assert stats.spot_count == 1
+    assert mask[60, 150] == 255
+    assert np.count_nonzero(mask[55:75, 55:75]) == 0
+
+
+def test_foreground_appendage_suppressed_vs_isolated_speck():
+    h, w = 320, 400
+    img = np.full((h, w, 3), [0.04, 0.14, 0.24], dtype=np.float32)
+    # Large bright foreground body attached to bottom border with a protruding bright appendage
+    cv2.rectangle(img, (40, 210), (190, 319), (0.55, 0.60, 0.64), -1)
+    cv2.line(img, (140, 210), (165, 130), (0.55, 0.60, 0.64), thickness=12)
+    # Isolated bright backscatter speck far out in open water
+    cv2.circle(img, (310, 90), 5, (0.75, 0.80, 0.84), -1)
+
+    res = ClassicalBackscatterDetector().detect(img)
+    # Isolated speck should stay strongly detected; appendage rim near body should be suppressed
+    assert float(res.prob_map[90, 310]) > 0.70
+    assert float(res.prob_map[200, 143]) < float(res.prob_map[90, 310]) * 0.65
+    assert float(res.prob_map[260, 110]) < 0.25
+
+
+def test_tight_crop_telea_healing_and_clean_pixels():
+    clean, dirty, gt_mask = _make_synthetic_underwater_scene(512, 640)
+    det = ClassicalBackscatterDetector()
+    res = det.detect(dirty)
+    mask, _ = build_mask(res.prob_map, res.bg_luma, MaskParams(sensitivity=0.55, halo_px=3))
+
+    healer = BackscatterHealer()
+    healed, stats = healer.heal(
+        dirty,
+        mask,
+        params=HealParams(method="telea", grain_match=0.6),
+        local_sigma=res.local_sigma,
+    )
+    assert stats.method_used == "telea"
+    assert stats.telea_patches >= 1
+    assert stats.lama_patches == 0
+
+    mae_before = float(np.mean(np.abs(dirty[gt_mask] - clean[gt_mask])))
+    mae_after = float(np.mean(np.abs(healed[gt_mask] - clean[gt_mask])))
+    assert mae_after < mae_before * 0.30
+
+    far_clean = cv2.dilate(mask, np.ones((31, 31), np.uint8)) == 0
+    assert float(np.max(np.abs(healed[far_clean] - dirty[far_clean]))) == 0.0
+
+
+def test_avif_roundtrip_io(tmp_path: Path):
+    clean, _, _ = _make_synthetic_underwater_scene(128, 160)
+    src_img = ImageData(rgb=clean, bit_depth=8, source_format="AVIF")
+
+    out_path = tmp_path / "test_roundtrip.avif"
+    save_image(src_img, out_path, preserve_exiftool=False)
+    assert out_path.exists()
+
+    reloaded = load_image(out_path)
+    assert reloaded.source_format == "AVIF"
+    assert reloaded.rgb.shape == clean.shape
+    assert float(np.mean(np.abs(reloaded.rgb - clean))) < 0.03
+
+
+def test_mask_spot_count_updates_after_protect_mask():
+    prob = np.zeros((200, 200), dtype=np.float32)
+    bg = np.full((200, 200), 0.2, dtype=np.float32)
+    cv2.circle(prob, (50, 50), 6, 0.95, -1)
+    cv2.circle(prob, (150, 50), 6, 0.95, -1)
+    cv2.circle(prob, (100, 140), 6, 0.95, -1)
+
+    _, stats_all = build_mask(prob, bg, MaskParams(sensitivity=0.55, halo_px=2))
+    assert stats_all.spot_count == 3
+
+    protect = np.zeros((200, 200), dtype=np.uint8)
+    protect[30:70, 30:70] = 255  # Completely covers spot at (50, 50)
+    mask_prot, stats_prot = build_mask(
+        prob, bg, MaskParams(sensitivity=0.55, halo_px=2), protect_mask=protect
+    )
+    assert stats_prot.spot_count == 2
+    assert np.count_nonzero(mask_prot[30:70, 30:70]) == 0
+
+
+def test_subject_protector_and_auto_protect_api():
+    from backscatter_cleaner.subject_protect import SubjectProtector, is_subject_model_available
+
+    assert is_subject_model_available() is True
+    protector = SubjectProtector()
+
+    # Empty uniform blue water must NOT hallucinate a large subject mask
+    flat_water = np.full((256, 320, 3), [0.05, 0.18, 0.34], dtype=np.float32)
+    flat_mask, flat_cov = protector.predict_mask(flat_water, threshold=0.5, dilate_px=2)
+    assert flat_mask.shape == (256, 320)
+    assert flat_cov < 5.0
+
+    # High-contrast centered object should produce a clean mask
+    subj_img = flat_water.copy()
+    cv2.circle(subj_img, (160, 128), 55, (0.92, 0.62, 0.30), -1)
+    subj_mask, subj_cov = protector.predict_mask(subj_img, threshold=0.5, dilate_px=2)
+    assert subj_mask.shape == (256, 320)
+    assert subj_cov > 2.0
+
+    # Verify API status, detector filtering, and /auto-protect endpoint
+    client = TestClient(create_app())
+    r_status = client.get("/api/status")
+    assert r_status.status_code == 200
+    status = r_status.json()
+    assert status["subject_protect_available"] is True
+    assert all("u2netp" not in d["id"].lower() for d in status["detectors"])
+
+    img8 = np.round(subj_img * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+    r_up = client.post(
+        "/api/upload",
+        files={"file": ("subject.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    )
+    assert r_up.status_code == 200
+    up = r_up.json()
+    sid = up["session_id"]
+
+    r_ap = client.post(
+        f"/api/session/{sid}/auto-protect",
+        json={"threshold": 0.5, "dilate_px": 2},
+    )
+    assert r_ap.status_code == 200
+    assert r_ap.headers["content-type"] == "image/png"
+    assert float(r_ap.headers["x-subject-coverage-pct"]) > 0.0
+    assert float(r_ap.headers["x-protect-ms"]) >= 0.0
+    with Image.open(io.BytesIO(r_ap.content)) as im:
+        assert im.mode == "RGBA"
+        assert im.size == (up["preview_width"], up["preview_height"])
+
+
+def test_bmp_and_jp2_roundtrip_io(tmp_path: Path):
+    clean, _, _ = _make_synthetic_underwater_scene(128, 160)
+
+    # BMP roundtrip (lossless 8-bit)
+    bmp_path = tmp_path / "test_roundtrip.bmp"
+    save_image(ImageData(rgb=clean, bit_depth=8, source_format="BMP"), bmp_path, preserve_exiftool=False)
+    reloaded_bmp = load_image(bmp_path)
+    assert reloaded_bmp.source_format == "BMP"
+    assert reloaded_bmp.rgb.shape == clean.shape
+    assert float(np.max(np.abs(reloaded_bmp.rgb - clean))) < 0.01
+
+    # JPEG 2000 roundtrip
+    jp2_path = tmp_path / "test_roundtrip.jp2"
+    save_image(ImageData(rgb=clean, bit_depth=8, source_format="JPEG2000"), jp2_path, preserve_exiftool=False)
+    reloaded_jp2 = load_image(jp2_path)
+    assert reloaded_jp2.source_format == "JPEG2000"
+    assert reloaded_jp2.rgb.shape == clean.shape
+    assert float(np.mean(np.abs(reloaded_jp2.rgb - clean))) < 0.03
+
+    # JFIF roundtrip (maps to JPEG)
+    jfif_path = tmp_path / "test_roundtrip.jfif"
+    save_image(ImageData(rgb=clean, bit_depth=8, source_format="JFIF"), jfif_path, preserve_exiftool=False)
+    reloaded_jfif = load_image(jfif_path)
+    assert reloaded_jfif.source_format == "JPEG"
+    assert reloaded_jfif.rgb.shape == clean.shape
+    assert float(np.mean(np.abs(reloaded_jfif.rgb - clean))) < 0.03

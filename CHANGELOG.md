@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
+
+## [0.3.0] - 2026-12-30
+
+### Added
+- **Bundled One-Click Auto-Protect Subject (`S`):** Ships `bundled_models/u2netp.onnx` (~4.4 MiB, Apache-2.0) to pre-fill an editable green Protect mask over marine animals and divers (`subject_protect.py`, `POST /api/session/{sid}/auto-protect`, CLI `--auto-protect`). Includes 2%–98% white-balance pre-stretch and an empty-water guard (`rmax > 0.35`).
+- **Anonymous vs. Credited Donations & Thanks Tab (`Teşekkürler`):** Photographers sharing training data can now stay 100% anonymous (all EXIF stripped) or keep owner/copyright EXIF (`Artist`, `Copyright`, `XPAuthor`, `CameraOwnerName`) and opt in to appear on the in-app **Thanks** tab (`GET /api/thanks`, `contributors.json`, and Cloudflare Worker `GET /thanks`).
+- **Broad Raster Format Support:** Added native Pillow support for **AVIF** (pinning `Pillow>=11.3.0`), **BMP**, **JPEG 2000** (`.jp2`/`.j2k`), and JPEG aliases (`.jpe`/`.jfif`).
+- **Third-Party Compliance:** Added [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) with Apache-2.0 attributions and full license text for `u2netp.onnx` and `lama_fp32.onnx`; bundled both `LICENSE` and `THIRD_PARTY_LICENSES.md` into `Girgir.spec` and release builds.
+- **Release Comparison Tooling:** Added `scripts/eval_release.py` (stores local snapshots under gitignored `eval_runs/<tag>/`) and versioned portable ZIP filenames (`Girgir-v<ver>-Windows-Portable.zip`) in `.github/workflows/release.yml`.
+
+### Changed & Improved
+- **Upgraded Classical Detector (`detector.py`):** Shadow-lifted (`sqrt`) median, conditional 2-pass dense-snow recovery, Red-channel underwater residual SNR fusion, auto-calibrated strobe tint, Hessian ridge penalty, tight dark-rim dipole dampening, 360° foreground-appendage suppression, fast `cv2.transform` luma, low-res fused gain/denominator, and downsampled `cv2.split` saturation.
+- **Mask Geometry & Telemetry (`mask_ops.py`):** Rotation-invariant central-moment eccentricity + convex-hull solidity filtering (`area >= 18`), radius-proportional 3-tier hysteresis skirts/halos, half-res large-tier `growth_cap` dilation, non-zero `bincount`, and accurate `spot_count` recounting after `protect_mask` subtraction.
+- **Accelerated Healing (`healer.py`, `server.py`, `pipeline.py`):** Tight bounding-box Telea pass (`MAX_TELEA_SPAN = 192`), tight-bbox `_match_local_grain` and `_feather_blend`, cached structuring elements, greedy spatial clustering for LaMa `512×512` tiles, resolution-scaled & texture-aware hybrid routing (`smooth_water_fast_telea`), ORT CPU thread tuning, and asynchronous background LaMa warmup on upload.
+- **Eyedropper (`eyedropper.py`):** Sparse candidate evaluation with squared color/cosine checks, gradient-invariant matching bounds, optional `negative_samples` exclusion, and rotation-invariant shape checks.
+- **Updater (`updater.py`):** Excluded `u2netp` ONNX files from backscatter detector model discovery.
+
+### Synthetic 24 MP Benchmark (`6000×4000`, `scripts/eval_release.py --bench-24mp`)
+
+| Stage | Baseline (prior, contended) | v0.3.0 (uncontended) | Notes |
+| :--- | :---: | :---: | :--- |
+| `detect_s` | `7.596 s` | **`2.191 s`** | Classical multi-scale + new filters |
+| `mask_s` | `1.013 s` | **`0.428 s`** | Rotation-invariant geometry + 3-tier halos |
+| `eyedropper_24mp_s` | `4.155 s` | **`1.174 s`** | Full 24 MP, 1 sample |
+| `telea_heal_s` | `14.309 s` | **`0.924 s`** | Tight-crop Telea (`301` spots, `194` patches) |
+| `autoprotect_s` | — | **`2.064 s`** | Full 24 MP (`~215–509 ms` at ~1 MP preview) |
+
+*(Baseline timing above was captured while a background CFD run was active; run `eval_release.py` on uncontended releases going forward for exact apples-to-apples deltas.)*
+
+---
+
+## [0.2.0]
+- Initial packaged Windows release (`Girgir-Setup.exe` & portable ZIP) with console-free desktop launcher, Turkish default + English toggle (`TR | EN`), built-in auto-update checker, classical 3-scale local-median detector, Pick Spot Eyedropper (`I`), Hybrid Fast AI healing (`lama_fp32.onnx` + Telea), 16-bit TIFF + ICC preservation, and opt-in EXIF-scrubbed training donations + feedback.

@@ -1,0 +1,118 @@
+name: Build & Publish Gırgır Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Run automated tests
+        env:
+          PYTHONPATH: src
+        run: pytest -v
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install runtime and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Inject build-time GitHub repo and optional Donate/Feedback URLs
+        shell: pwsh
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          DONATE_ENDPOINT: ${{ vars.BACKSCATTER_DONATE_URL }}
+          FEEDBACK_ENDPOINT: ${{ vars.BACKSCATTER_FEEDBACK_URL }}
+        run: |
+          $content = "GITHUB_REPO = `"$env:REPO_SLUG`"`nDONATE_URL = `"$env:DONATE_ENDPOINT`"`nFEEDBACK_URL = `"$env:FEEDBACK_ENDPOINT`"`n"
+          Set-Content -Path "src/backscatter_cleaner/_build_config.py" -Value $content -Encoding UTF8
+
+      - name: Ensure bundled u2netp.onnx subject-protection model exists
+        shell: pwsh
+        run: |
+          $dir = "bundled_models"
+          $dst = "$dir/u2netp.onnx"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          if (-not (Test-Path $dst) -or (Get-Item $dst).Length -lt 4000000) {
+            Invoke-WebRequest -Uri "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx" -OutFile $dst
+          }
+          if ((Get-Item $dst).Length -lt 4000000) {
+            throw "Failed to fetch valid bundled u2netp.onnx"
+          }
+
+      - name: Build console-free Girgir.exe bundle
+        run: pyinstaller --clean --noconfirm packaging/Girgir.spec
+
+      - name: Smoke-test compiled Girgir.exe
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist/Girgir/Girgir.exe" -ArgumentList "--smoke-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            throw "Girgir.exe smoke test failed with exit code $($p.ExitCode)"
+          }
+          if (-not ((Test-Path "dist/Girgir/_internal/bundled_models/u2netp.onnx") -or (Test-Path "dist/Girgir/bundled_models/u2netp.onnx"))) {
+            throw "Bundled u2netp.onnx missing from dist/Girgir"
+          }
+          if (-not ((Test-Path "dist/Girgir/_internal/THIRD_PARTY_LICENSES.md") -or (Test-Path "dist/Girgir/THIRD_PARTY_LICENSES.md"))) {
+            throw "THIRD_PARTY_LICENSES.md missing from dist/Girgir"
+          }
+
+      - name: Build Girgir-Setup.exe Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.0" }
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$ver" "packaging\GirgirInstaller.iss"
+
+      - name: Create versioned Girgir-Windows-Portable.zip backup
+        shell: pwsh
+        run: |
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.0" }
+          $zipName = "dist/Girgir-v$ver-Windows-Portable.zip"
+          Copy-Item "README.md" -Destination "dist/Girgir/OKU_BENI_README.md"
+          Copy-Item "LICENSE" -Destination "dist/Girgir/LICENSE"
+          Copy-Item "THIRD_PARTY_LICENSES.md" -Destination "dist/Girgir/THIRD_PARTY_LICENSES.md"
+          Compress-Archive -Path "dist/Girgir" -DestinationPath $zipName -Force
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Girgir-Windows-Builds
+          path: |
+            dist/Girgir-Setup.exe
+            dist/Girgir-v*-Windows-Portable.zip
+
+      - name: Attach Installer & Portable ZIP to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Girgir-Setup.exe
+            dist/Girgir-v*-Windows-Portable.zip

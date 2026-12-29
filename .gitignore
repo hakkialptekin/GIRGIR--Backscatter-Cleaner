@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+models/*.onnx
+models/*.pt
+models/*.pth
+output/
+samples/
+Test pictures/
+eval_runs/
+releases_archive/
+submissions/
+feedback/
+app_window_profile/
+girgir.log
+training/quarantine/
+training/verified/
+dist/
+build/
+src/backscatter_cleaner/_build_config.py
+node_modules/
+.wrangler/
+*.tmp
+.DS_Store
+Thumbs.db

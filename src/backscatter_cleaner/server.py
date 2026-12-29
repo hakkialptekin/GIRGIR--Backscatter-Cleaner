@@ -1,0 +1,975 @@
+"""FastAPI local Web Studio backend for interactive backscatter cleaning."""
+
+from __future__ import annotations
+
+import base64
+import io
+import os
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+import cv2
+import numpy as np
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+from pydantic import BaseModel
+
+from . import __version__
+from .detector import BaseDetector, ClassicalBackscatterDetector, DetectionResult, OnnxBackscatterDetector
+from .donate import (
+    DonationBundle,
+    build_donation_bundle,
+    build_external_pair_bundle,
+    extract_owner_display_name,
+    fetch_thanks_contributors,
+    get_donate_url,
+    upload_donation_bundle,
+)
+from .eyedropper import EyedropperSample, extract_spot_sample, match_similar_spots
+from .feedback import (
+    build_feedback_record,
+    get_feedback_form_url,
+    get_feedback_url,
+    save_feedback_locally,
+    send_feedback_remote,
+)
+from .healer import (
+    DEFAULT_LAMA_PATH,
+    DEFAULT_MODELS_DIR,
+    BackscatterHealer,
+    HealCancelledError,
+    HealParams,
+    download_lama_model,
+    is_lama_available,
+)
+from .io_utils import ImageData, encode_preview_image, load_image_bytes, save_image_bytes
+from .mask_ops import MaskParams, MaskStats, build_mask
+from .paths import get_web_dir
+from .subject_protect import SubjectProtector, U2NETP_FILENAME
+from .updater import check_for_updates
+
+
+WEB_DIR = get_web_dir()
+PREVIEW_MAX_DIM = 2200
+
+
+class SampleRequest(BaseModel):
+    nx: float
+    ny: float
+    snap_radius_px: Optional[int] = None  # Zoom-aware snap radius in preview pixels (0 = exact click)
+
+
+class MaskRequest(BaseModel):
+    sensitivity: float = 0.55
+    min_spot_area: int = 3
+    max_spot_area: int = 18000
+    roundness: float = 0.25
+    max_bg_brightness: float = 0.88
+    halo_px: int = 3
+    adaptive_halo: bool = True
+    protect_mask_b64: Optional[str] = None
+    add_mask_b64: Optional[str] = None
+    # Eyedropper similarity matching controls
+    use_eyedropper: bool = False
+    eyedropper_combine_auto: bool = False
+    eyedropper_tolerance: float = 0.45
+
+
+class HealRequest(MaskRequest):
+    method: str = "hybrid"
+    grain_match: float = 0.7
+    feather_sigma: float = 1.4
+
+
+class AutoProtectRequest(BaseModel):
+    threshold: float = 0.5
+    dilate_px: int = 2
+
+
+class DonateRequest(MaskRequest):
+    consent_accepted: bool = False
+    include_after: bool = False
+    water_type: str = "unspecified"
+    rating: str = "unspecified"
+    notes: str = ""
+    anonymous: bool = True
+    contributor_name: str = ""
+    mode: str = "upload"  # Server upload only
+
+
+class FeedbackRequest(MaskRequest):
+    session_id: Optional[str] = None
+    category: str = "bug"  # bug | quality | feature | other
+    message: str = ""
+    contact: str = ""
+    include_diagnostics: bool = True
+    attach_photo: bool = False
+    lang: str = "tr"
+    healer: str = "hybrid"
+
+
+@dataclass
+class HealJobState:
+    state: str = "idle"  # idle | running | done | cancelled | error
+    stage: str = ""
+    current: int = 0
+    total: int = 0
+    started_at: float = 0.0
+    result: Optional[dict] = None
+    error: Optional[str] = None
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
+class PhotoSession:
+    session_id: str
+    filename: str
+    image: ImageData
+    detection: DetectionResult
+    preview_width: int
+    preview_height: int
+    preview_scale: float
+    preview_rgb: np.ndarray
+    preview_prob: np.ndarray
+    preview_bg: np.ndarray
+    preview_sigma: Optional[np.ndarray]
+    original_preview_bytes: bytes
+    samples: list[EyedropperSample] = field(default_factory=list)
+    cleaned_rgb: Optional[np.ndarray] = None
+    cleaned_preview_bytes: Optional[bytes] = None
+    last_full_mask: Optional[np.ndarray] = None
+    heal_job: HealJobState = field(default_factory=HealJobState)
+    created_at: float = field(default_factory=time.time)
+
+
+def _decode_b64_mask(b64_str: Optional[str]) -> Optional[np.ndarray]:
+    if not b64_str:
+        return None
+    if "," in b64_str:
+        b64_str = b64_str.split(",", 1)[1]
+    raw = base64.b64decode(b64_str)
+    with Image.open(io.BytesIO(raw)) as im:
+        if im.mode == "RGBA":
+            arr = np.asarray(im)
+            return arr[:, :, 3]
+        return np.asarray(im.convert("L"))
+
+
+def _mask_to_red_overlay_png(mask_u8: np.ndarray) -> bytes:
+    """Encode binary uint8 mask (0/255) as a compact transparent red rubylith PNG."""
+    h, w = mask_u8.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    active = mask_u8 > 127
+    rgba[active, 0] = 255
+    rgba[active, 1] = 56
+    rgba[active, 2] = 76
+    rgba[active, 3] = 205
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
+def _mask_to_green_protect_png(mask_u8: np.ndarray) -> bytes:
+    """Encode binary uint8 mask (0/255) as editable green protectCanvas RGBA PNG."""
+    h, w = mask_u8.shape[:2]
+    rgba = np.zeros((h, w, 4), dtype=np.uint8)
+    active = mask_u8 > 127
+    rgba[active, 0] = 52
+    rgba[active, 1] = 211
+    rgba[active, 2] = 153
+    rgba[active, 3] = 255
+    buf = io.BytesIO()
+    Image.fromarray(rgba, mode="RGBA").save(buf, format="PNG", compress_level=1)
+    return buf.getvalue()
+
+
+def _discover_detectors() -> list[dict]:
+    items = [
+        {
+            "id": "classical",
+            "label": "Classical Multi-Scale (No ML)",
+            "kind": "classical",
+        }
+    ]
+    if DEFAULT_MODELS_DIR.exists():
+        for p in sorted(DEFAULT_MODELS_DIR.glob("*.onnx")):
+            if p.name.lower() in (DEFAULT_LAMA_PATH.name.lower(), U2NETP_FILENAME.lower()):
+                continue
+            items.append(
+                {
+                    "id": str(p),
+                    "label": f"ONNX AI: {p.stem}",
+                    "kind": "onnx",
+                }
+            )
+    return items
+
+
+def _build_preview_maps(
+    det_res: DetectionResult, pw: int, ph: int, scale: float
+) -> tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
+    if scale >= 1.0:
+        return det_res.prob_map, det_res.bg_luma, det_res.local_sigma
+    p_prob = cv2.resize(det_res.prob_map, (pw, ph), interpolation=cv2.INTER_LINEAR)
+    p_prob_max = cv2.resize(
+        cv2.dilate(det_res.prob_map, np.ones((3, 3), np.uint8)),
+        (pw, ph),
+        interpolation=cv2.INTER_AREA,
+    )
+    p_prob = np.maximum(p_prob, p_prob_max * 0.90).astype(np.float32)
+    p_bg = cv2.resize(det_res.bg_luma, (pw, ph), interpolation=cv2.INTER_AREA)
+    p_sig = (
+        cv2.resize(det_res.local_sigma, (pw, ph), interpolation=cv2.INTER_AREA)
+        if det_res.local_sigma is not None
+        else None
+    )
+    return p_prob, p_bg, p_sig
+
+
+def _compute_session_mask(
+    sess: PhotoSession,
+    req: MaskRequest,
+    full_res: bool,
+) -> tuple[np.ndarray, MaskStats, Optional[np.ndarray]]:
+    """Compute either preview-res or full-res mask supporting Auto + Eyedropper Sample Match."""
+    prot = _decode_b64_mask(req.protect_mask_b64)
+    add = _decode_b64_mask(req.add_mask_b64)
+
+    s = 1.0 if full_res else sess.preview_scale
+    area_scale = s * s
+    halo_scaled = max(0, int(round(req.halo_px * s))) if req.halo_px > 0 else 0
+
+    use_samples = bool(req.use_eyedropper and len(sess.samples) > 0)
+    run_auto = (not use_samples) or bool(req.eyedropper_combine_auto)
+
+    auto_mask: Optional[np.ndarray] = None
+    auto_stats: Optional[MaskStats] = None
+    if run_auto:
+        params = MaskParams(
+            sensitivity=req.sensitivity,
+            min_spot_area=max(1, int(round(req.min_spot_area * area_scale))),
+            max_spot_area=max(4, int(round(req.max_spot_area * area_scale))),
+            roundness=req.roundness,
+            max_bg_brightness=req.max_bg_brightness,
+            halo_px=halo_scaled,
+            adaptive_halo=req.adaptive_halo,
+        )
+        prob_arr = sess.detection.prob_map if full_res else sess.preview_prob
+        bg_arr = sess.detection.bg_luma if full_res else sess.preview_bg
+        auto_mask, auto_stats = build_mask(
+            prob_arr,
+            bg_arr,
+            params,
+            protect_mask=prot,
+            add_mask=add,
+        )
+
+    sample_mask: Optional[np.ndarray] = None
+    sample_stats: Optional[MaskStats] = None
+    if use_samples:
+        rgb_arr = sess.image.rgb if full_res else sess.preview_rgb
+        sig_arr = sess.detection.local_sigma if full_res else sess.preview_sigma
+        sample_mask, sample_stats = match_similar_spots(
+            rgb_arr,
+            sess.samples,
+            tolerance=req.eyedropper_tolerance,
+            halo_px=halo_scaled,
+            roundness=req.roundness,
+            scale_to_full=s,
+            local_sigma_work=sig_arr,
+            protect_mask=prot,
+            add_mask=add,
+        )
+
+    if auto_mask is not None and sample_mask is not None:
+        merged = cv2.bitwise_or(auto_mask, sample_mask)
+        if prot is not None:
+            h, w = merged.shape[:2]
+            prot_r = cv2.resize(prot, (w, h), interpolation=cv2.INTER_NEAREST) if prot.shape[:2] != (h, w) else prot
+            merged[prot_r > 127] = 0
+        n_cc, _ = cv2.connectedComponents(merged, connectivity=8)
+        m_px = int(np.count_nonzero(merged))
+        cov = round(100.0 * m_px / max(1, merged.shape[0] * merged.shape[1]), 3)
+        return merged, MaskStats(spot_count=max(0, n_cc - 1), mask_pixels=m_px, coverage_pct=cov), prot
+
+    if sample_mask is not None and sample_stats is not None:
+        return sample_mask, sample_stats, prot
+
+    assert auto_mask is not None and auto_stats is not None
+    return auto_mask, auto_stats, prot
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="Gırgır — Underwater Backscatter Studio", version=__version__)
+
+    sessions: dict[str, PhotoSession] = {}
+    detectors_cache: dict[str, BaseDetector] = {"classical": ClassicalBackscatterDetector()}
+    healer = BackscatterHealer(DEFAULT_LAMA_PATH)
+    subject_protector = SubjectProtector()
+
+    download_state = {
+        "downloading": False,
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "error": None,
+    }
+    download_lock = threading.Lock()
+
+    def get_detector(detector_id: str) -> BaseDetector:
+        if detector_id not in detectors_cache:
+            if detector_id == "classical":
+                detectors_cache[detector_id] = ClassicalBackscatterDetector()
+            else:
+                detectors_cache[detector_id] = OnnxBackscatterDetector(detector_id)
+        return detectors_cache[detector_id]
+
+    def _run_heal_core(
+        sess: PhotoSession,
+        req: HealRequest,
+        progress_cb=None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> dict:
+        t0 = time.perf_counter()
+        if progress_cb:
+            progress_cb(0, 1, "Building full-resolution mask…")
+
+        full_mask, m_stats, prot = _compute_session_mask(sess, req, full_res=True)
+        sess.last_full_mask = full_mask
+
+        h_params = HealParams(
+            method=req.method,
+            grain_match=req.grain_match,
+            feather_sigma=req.feather_sigma,
+        )
+        cleaned_rgb, h_stats = healer.heal(
+            sess.image.rgb,
+            full_mask,
+            params=h_params,
+            protect_mask=prot,
+            local_sigma=sess.detection.local_sigma,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+        )
+        sess.cleaned_rgb = cleaned_rgb
+        sess.cleaned_preview_bytes = encode_preview_image(
+            cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
+        )
+        heal_s = round(time.perf_counter() - t0, 2)
+
+        return {
+            "healer": h_stats.method_used,
+            "spots_detected": m_stats.spot_count,
+            "coverage_pct": m_stats.coverage_pct,
+            "patches_processed": h_stats.patches_processed,
+            "lama_patches": h_stats.lama_patches,
+            "telea_patches": h_stats.telea_patches,
+            "pixels_healed": h_stats.pixels_healed,
+            "heal_s": heal_s,
+            "cleaned_url": f"/api/session/{sess.session_id}/cleaned?t={int(time.time() * 1000)}",
+        }
+
+    @app.get("/api/status")
+    def api_status():
+        return {
+            "app_version": __version__,
+            "lama_available": is_lama_available(DEFAULT_LAMA_PATH),
+            "lama_path": str(DEFAULT_LAMA_PATH),
+            "subject_protect_available": subject_protector.available,
+            "downloading": download_state["downloading"],
+            "downloaded_bytes": download_state["downloaded_bytes"],
+            "total_bytes": download_state["total_bytes"],
+            "download_error": download_state["error"],
+            "donate_upload_configured": bool(get_donate_url()),
+            "feedback_remote_configured": bool(get_feedback_url()),
+            "feedback_form_url": get_feedback_form_url(),
+            "detectors": _discover_detectors(),
+        }
+
+    @app.get("/api/update/check")
+    def api_update_check():
+        """Non-blocking GitHub Releases update check for the Studio banner."""
+        return check_for_updates()
+
+    @app.get("/api/thanks")
+    def api_thanks():
+        """Return list of credited photographers who contributed to Gırgır's development."""
+        return fetch_thanks_contributors()
+
+    @app.post("/api/model/download")
+    def api_download_lama():
+        if is_lama_available(DEFAULT_LAMA_PATH):
+            return {"status": "ready"}
+        with download_lock:
+            if download_state["downloading"]:
+                return {"status": "downloading"}
+            download_state["downloading"] = True
+            download_state["downloaded_bytes"] = 0
+            download_state["total_bytes"] = 0
+            download_state["error"] = None
+
+        def _worker():
+            try:
+                def _cb(done: int, total: int):
+                    download_state["downloaded_bytes"] = done
+                    download_state["total_bytes"] = total
+
+                download_lama_model(DEFAULT_LAMA_PATH, progress_cb=_cb)
+            except Exception as exc:
+                download_state["error"] = str(exc)
+            finally:
+                download_state["downloading"] = False
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"status": "started"}
+
+    @app.post("/api/upload")
+    async def api_upload(
+        file: UploadFile = File(...),
+        detector: str = Form("classical"),
+    ):
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty upload")
+
+        t0 = time.perf_counter()
+        try:
+            img = load_image_bytes(raw, filename=file.filename or "photo.png")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
+
+        try:
+            det = get_detector(detector)
+            det_res = det.detect(img.rgb)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
+        detect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        max_dim = max(img.width, img.height)
+        if max_dim > PREVIEW_MAX_DIM:
+            scale = PREVIEW_MAX_DIM / float(max_dim)
+            pw = max(1, int(round(img.width * scale)))
+            ph = max(1, int(round(img.height * scale)))
+            p_rgb = cv2.resize(img.rgb, (pw, ph), interpolation=cv2.INTER_AREA).astype(np.float32)
+        else:
+            scale = 1.0
+            pw, ph = img.width, img.height
+            p_rgb = img.rgb
+
+        p_prob, p_bg, p_sig = _build_preview_maps(det_res, pw, ph, scale)
+        orig_preview = encode_preview_image(img.rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93)
+
+        while len(sessions) >= 4:
+            oldest = min(sessions.values(), key=lambda s: s.created_at)
+            sessions.pop(oldest.session_id, None)
+
+        sid = uuid.uuid4().hex[:12]
+        sessions[sid] = PhotoSession(
+            session_id=sid,
+            filename=file.filename or "photo.png",
+            image=img,
+            detection=det_res,
+            preview_width=pw,
+            preview_height=ph,
+            preview_scale=scale,
+            preview_rgb=p_rgb,
+            preview_prob=p_prob,
+            preview_bg=p_bg,
+            preview_sigma=p_sig,
+            original_preview_bytes=orig_preview,
+        )
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            healer.warmup_lama_async()
+
+        return {
+            "session_id": sid,
+            "filename": file.filename or "photo.png",
+            "width": img.width,
+            "height": img.height,
+            "preview_width": pw,
+            "preview_height": ph,
+            "bit_depth": img.bit_depth,
+            "format": img.source_format,
+            "detector": det_res.detector_name,
+            "detect_ms": detect_ms,
+            "detected_owner": extract_owner_display_name(img.exif_bytes),
+            "original_url": f"/api/session/{sid}/original",
+        }
+
+    @app.post("/api/session/{sid}/sample")
+    def api_add_sample(sid: str, req: SampleRequest):
+        """Sample a clicked backscatter point with the Eyedropper tool."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        sample_id = uuid.uuid4().hex[:8]
+        full_snap = None
+        if req.snap_radius_px is not None:
+            full_snap = max(0, int(round(req.snap_radius_px / max(0.05, sess.preview_scale))))
+        samp = extract_spot_sample(
+            sess.image.rgb,
+            nx=float(np.clip(req.nx, 0.0, 1.0)),
+            ny=float(np.clip(req.ny, 0.0, 1.0)),
+            sample_id=sample_id,
+            local_sigma_map=sess.detection.local_sigma,
+            snap_radius_px=full_snap,
+        )
+        sess.samples.append(samp)
+        return {
+            "sample": samp.to_dict(),
+            "samples": [s.to_dict() for s in sess.samples],
+        }
+
+    @app.delete("/api/session/{sid}/samples/{sample_id}")
+    def api_delete_sample(sid: str, sample_id: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        sess.samples = [s for s in sess.samples if s.id != sample_id]
+        return {"samples": [s.to_dict() for s in sess.samples]}
+
+    @app.post("/api/session/{sid}/samples/clear")
+    def api_clear_samples(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        sess.samples.clear()
+        return {"samples": []}
+
+    @app.post("/api/session/{sid}/redetect")
+    def api_redetect(sid: str, detector: str = Query("classical")):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        t0 = time.perf_counter()
+        try:
+            det = get_detector(detector)
+            det_res = det.detect(sess.image.rgb)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
+
+        sess.detection = det_res
+        sess.preview_prob, sess.preview_bg, sess.preview_sigma = _build_preview_maps(
+            det_res, sess.preview_width, sess.preview_height, sess.preview_scale
+        )
+        return {
+            "detector": det_res.detector_name,
+            "detect_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+
+    @app.get("/api/session/{sid}/original")
+    def api_original(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return Response(content=sess.original_preview_bytes, media_type="image/jpeg")
+
+    @app.post("/api/session/{sid}/auto-protect")
+    def api_auto_protect(sid: str, req: Optional[AutoProtectRequest] = None):
+        """Predict an editable green Protect mask over the main foreground subject."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if not subject_protector.available:
+            raise HTTPException(status_code=503, detail="Subject protection model is not available")
+
+        params = req or AutoProtectRequest()
+        t0 = time.perf_counter()
+        mask_u8, cov = subject_protector.predict_mask(
+            sess.preview_rgb,
+            threshold=params.threshold,
+            dilate_px=params.dilate_px,
+        )
+        png_bytes = _mask_to_green_protect_png(mask_u8)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={
+                "X-Subject-Coverage-Pct": str(cov),
+                "X-Protect-Ms": str(elapsed_ms),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/api/session/{sid}/mask")
+    def api_preview_mask(sid: str, req: MaskRequest):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        t0 = time.perf_counter()
+        mask_u8, stats, _ = _compute_session_mask(sess, req, full_res=False)
+        overlay_png = _mask_to_red_overlay_png(mask_u8)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        return Response(
+            content=overlay_png,
+            media_type="image/png",
+            headers={
+                "X-Spot-Count": str(stats.spot_count),
+                "X-Coverage-Pct": str(stats.coverage_pct),
+                "X-Mask-Ms": str(elapsed_ms),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/api/session/{sid}/heal")
+    def api_heal_sync(sid: str, req: HealRequest):
+        """Synchronous heal endpoint (kept for API simplicity and tests)."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        return JSONResponse(_run_heal_core(sess, req))
+
+    @app.post("/api/session/{sid}/heal/start")
+    def api_heal_start(sid: str, req: HealRequest):
+        """Start an async heal job with live patch progress and cancellation."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        if sess.heal_job.state == "running":
+            sess.heal_job.cancel_event.set()
+
+        job = HealJobState(
+            state="running",
+            stage="Preparing mask…",
+            current=0,
+            total=0,
+            started_at=time.time(),
+        )
+        sess.heal_job = job
+
+        def _worker():
+            def _progress(cur: int, tot: int, label: str):
+                job.current = cur
+                job.total = tot
+                job.stage = label
+
+            try:
+                res = _run_heal_core(sess, req, progress_cb=_progress, cancel_event=job.cancel_event)
+                job.result = res
+                job.state = "done"
+            except HealCancelledError:
+                job.state = "cancelled"
+                job.stage = "Cancelled"
+            except Exception as exc:
+                job.error = str(exc)
+                job.state = "error"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"status": "started"}
+
+    @app.get("/api/session/{sid}/heal/status")
+    def api_heal_status(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        job = sess.heal_job
+        elapsed = round(time.time() - job.started_at, 1) if job.started_at else 0.0
+        return {
+            "state": job.state,
+            "stage": job.stage,
+            "current": job.current,
+            "total": job.total,
+            "elapsed_s": elapsed,
+            "result": job.result,
+            "error": job.error,
+        }
+
+    @app.post("/api/session/{sid}/heal/cancel")
+    def api_heal_cancel(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        sess.heal_job.cancel_event.set()
+        return {"status": "cancelling"}
+
+    @app.post("/api/session/{sid}/revert")
+    def api_revert(sid: str):
+        """Discard the healed result and return cleanly to the original image + mask editor."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.heal_job.state == "running":
+            sess.heal_job.cancel_event.set()
+        sess.cleaned_rgb = None
+        sess.cleaned_preview_bytes = None
+        sess.heal_job = HealJobState(state="idle")
+        return {"status": "reverted"}
+
+    @app.get("/api/session/{sid}/cleaned")
+    def api_cleaned(sid: str):
+        sess = sessions.get(sid)
+        if not sess or sess.cleaned_preview_bytes is None:
+            raise HTTPException(status_code=404, detail="Cleaned image not available yet")
+        return Response(
+            content=sess.cleaned_preview_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/session/{sid}/export")
+    def api_export(
+        sid: str,
+        fmt: str = Query("original", pattern="^(original|tiff16|png16|png|jpeg)$"),
+        quality: int = Query(95, ge=70, le=100),
+    ):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before exporting")
+
+        stem = Path(sess.filename).stem
+        target_fmt = None
+        target_bits = None
+        if fmt == "tiff16":
+            target_fmt, target_bits = "TIFF", 16
+        elif fmt == "png16":
+            target_fmt, target_bits = "PNG", 16
+        elif fmt == "png":
+            target_fmt, target_bits = "PNG", 8
+        elif fmt == "jpeg":
+            target_fmt, target_bits = "JPEG", 8
+
+        raw_out, mime, ext = save_image_bytes(
+            sess.image,
+            rgb_override=sess.cleaned_rgb,
+            fmt=target_fmt,
+            bit_depth=target_bits,
+            jpeg_quality=quality,
+        )
+        out_name = f"{stem}_clean{ext}"
+        return Response(
+            content=raw_out,
+            media_type=mime,
+            headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+        )
+
+    @app.post("/api/session/{sid}/export-mask")
+    def api_export_mask(sid: str, req: MaskRequest):
+        """Export full-res binary mask PNG (0/255) for future Option B Colab training."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+
+        full_mask, _, _ = _compute_session_mask(sess, req, full_res=True)
+        ok, buf = cv2.imencode(".png", full_mask)
+        if not ok:
+            raise HTTPException(status_code=500, detail="Failed to encode mask")
+        stem = Path(sess.filename).stem
+        return Response(
+            content=buf.tobytes(),
+            media_type="image/png",
+            headers={"Content-Disposition": f'attachment; filename="{stem}_mask.png"'},
+        )
+
+    def _finalize_donation_response(bundle: DonationBundle, mode: str):
+        if mode != "upload":
+            raise HTTPException(
+                status_code=400,
+                detail="Downloading training bundles as .zip is disabled; server upload only.",
+            )
+
+        endpoint = get_donate_url()
+        if not endpoint:
+            raise HTTPException(
+                status_code=503,
+                detail="Training upload server is not configured.",
+            )
+
+        mask_cov = bundle.meta.get("labels", {}).get("mask_coverage_pct", 0.0)
+        tone_shifted = bool(bundle.meta.get("labels", {}).get("tone_shift_detected", False))
+        try:
+            remote_resp = upload_donation_bundle(bundle, endpoint)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Upload failed: {exc}")
+        return {
+            "status": "uploaded",
+            "submission_id": bundle.submission_id,
+            "size_kb": round(bundle.total_bytes / 1024.0, 1),
+            "resolution": f"{bundle.width}x{bundle.height}",
+            "mask_coverage_pct": mask_cov,
+            "tone_shift_detected": tone_shifted,
+            "remote": remote_resp,
+        }
+
+    @app.post("/api/session/{sid}/donate")
+    def api_donate(sid: str, req: DonateRequest):
+        """Package a resized training bundle (owner EXIF kept, other EXIF stripped) and upload to server."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if not req.consent_accepted:
+            raise HTTPException(status_code=400, detail="Explicit training consent is required")
+
+        full_mask, _, _ = _compute_session_mask(sess, req, full_res=True)
+        had_brush = bool(req.protect_mask_b64 or req.add_mask_b64)
+        mask_meta = {
+            "sensitivity": req.sensitivity,
+            "min_spot_area": req.min_spot_area,
+            "max_spot_area": req.max_spot_area,
+            "roundness": req.roundness,
+            "max_bg_brightness": req.max_bg_brightness,
+            "halo_px": req.halo_px,
+            "eyedropper_tolerance": req.eyedropper_tolerance,
+        }
+        bundle = build_donation_bundle(
+            before_rgb=sess.image.rgb,
+            full_mask_u8=full_mask,
+            after_rgb=sess.cleaned_rgb,
+            include_after=req.include_after and sess.cleaned_rgb is not None,
+            water_type=req.water_type,
+            rating=req.rating,
+            detector_name=sess.detection.detector_name,
+            had_brush_edits=had_brush,
+            used_eyedropper=bool(req.use_eyedropper and len(sess.samples) > 0),
+            mask_params=mask_meta,
+            notes=req.notes,
+            source_exif_bytes=sess.image.exif_bytes,
+            anonymous=req.anonymous,
+            contributor_name=req.contributor_name,
+        )
+        return _finalize_donation_response(bundle, req.mode)
+
+    @app.post("/api/donate/external")
+    async def api_donate_external(
+        before_file: UploadFile = File(...),
+        after_file: UploadFile = File(...),
+        consent_accepted: bool = Form(False),
+        water_type: str = Form("unspecified"),
+        cleaned_with: str = Form("other"),
+        notes: str = Form(""),
+        anonymous: bool = Form(True),
+        contributor_name: str = Form(""),
+        mode: str = Form("upload"),
+    ):
+        """Package a Before/After pair cleaned outside Gırgır and upload to the training server."""
+        if not consent_accepted:
+            raise HTTPException(status_code=400, detail="Explicit training consent is required")
+
+        before_raw = await before_file.read()
+        after_raw = await after_file.read()
+        if not before_raw or not after_raw:
+            raise HTTPException(status_code=400, detail="Both before and after photo files are required")
+
+        try:
+            before_img = load_image_bytes(before_raw, filename=before_file.filename or "before.jpg")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode before image: {exc}")
+
+        try:
+            after_img = load_image_bytes(after_raw, filename=after_file.filename or "after.jpg")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode after image: {exc}")
+
+        try:
+            bundle = build_external_pair_bundle(
+                before_rgb=before_img.rgb,
+                after_rgb=after_img.rgb,
+                water_type=water_type,
+                cleaned_with=cleaned_with,
+                notes=notes,
+                before_exif_bytes=before_img.exif_bytes,
+                after_exif_bytes=after_img.exif_bytes,
+                anonymous=anonymous,
+                contributor_name=contributor_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        return _finalize_donation_response(bundle, mode)
+
+    @app.post("/api/feedback")
+    def api_feedback(req: FeedbackRequest):
+        """Submit user feedback (+ optional EXIF-scrubbed photo/mask) to Worker/Sheet or local fallback."""
+        if len(req.message.strip()) < 3:
+            raise HTTPException(status_code=400, detail="Please enter at least 3 characters of feedback.")
+
+        bundle = None
+        det_name = ""
+        sess = sessions.get(req.session_id) if req.session_id else None
+        if sess is not None:
+            det_name = sess.detection.detector_name
+            if req.attach_photo:
+                full_mask, _, _ = _compute_session_mask(sess, req, full_res=True)
+                bundle = build_donation_bundle(
+                    before_rgb=sess.image.rgb,
+                    full_mask_u8=full_mask,
+                    after_rgb=sess.cleaned_rgb,
+                    include_after=sess.cleaned_rgb is not None,
+                    water_type="feedback_attachment",
+                    rating=req.category,
+                    detector_name=det_name,
+                    had_brush_edits=bool(req.protect_mask_b64 or req.add_mask_b64),
+                    used_eyedropper=bool(req.use_eyedropper and len(sess.samples) > 0),
+                    notes=req.message[:250],
+                    source_exif_bytes=sess.image.exif_bytes,
+                )
+
+        record = build_feedback_record(
+            category=req.category,
+            message=req.message,
+            contact=req.contact,
+            include_diagnostics=req.include_diagnostics,
+            lang=req.lang,
+            detector=det_name,
+            healer=req.healer,
+            bundle=bundle,
+        )
+
+        endpoint = get_feedback_url()
+        if endpoint:
+            try:
+                remote = send_feedback_remote(record, endpoint)
+                return {
+                    "status": "sent",
+                    "feedback_id": record.feedback_id,
+                    "attached_photo": bundle is not None,
+                    "remote": remote,
+                }
+            except Exception as exc:
+                # Never lose user feedback if offline: save locally and report cleanly
+                saved = save_feedback_locally(record)
+                return {
+                    "status": "saved_local_offline",
+                    "feedback_id": record.feedback_id,
+                    "path": str(saved),
+                    "error": str(exc),
+                }
+
+        saved = save_feedback_locally(record)
+        return {
+            "status": "saved_local",
+            "feedback_id": record.feedback_id,
+            "attached_photo": bundle is not None,
+            "path": str(saved),
+        }
+
+    if WEB_DIR.exists():
+        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+        @app.get("/favicon.ico")
+        def favicon_ico():
+            ico = WEB_DIR / "favicon.ico"
+            if ico.exists():
+                return FileResponse(str(ico), media_type="image/x-icon", headers={"Cache-Control": "no-store"})
+            png = WEB_DIR / "favicon.png"
+            if png.exists():
+                return FileResponse(str(png), media_type="image/png", headers={"Cache-Control": "no-store"})
+            raise HTTPException(status_code=404, detail="Favicon not found")
+
+        @app.get("/")
+        def index():
+            return FileResponse(str(WEB_DIR / "index.html"), headers={"Cache-Control": "no-store"})
+
+    return app
