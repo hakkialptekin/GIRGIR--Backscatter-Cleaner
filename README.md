@@ -57,6 +57,18 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 | `\` (basılı tut) | Orijinal fotoğrafa göz at |
 | `0` / `1` | Ekrana sığdır / %100 yakınlaştır |
 
+### Yol Haritası
+
+**Kısa Vade**
+- **Makine Öğrenmesi Destekli Backscatter Tespit Modeli (`ONNX`):** Topluluk tarafından paylaşılan gerçek öncesi/sonrası sualtı fotoğraflarıyla hafif bir segmentasyon modeli eğiterek batık, mercan, kabarcık ve balık gözlerini partikülden çok daha az ayarla ayırmak.
+- **Toplu İşlem (Batch) Kuyruğu:** Bir dalış günündeki birden fazla fotoğrafı sıraya ekleyip art arda temizleme ve dışa aktarma.
+- **macOS Kurulum Paketi (`.dmg`):** GitHub Actions üzerinden macOS kullanıcıları için yerel derleme ve kurulum paketi.
+
+**Orta ve Uzun Vade**
+- **Adobe Lightroom Classic Eklentisi:** Sağ tıkla doğrudan *"Gırgır ile Düzenle"* entegrasyonu ve otomatik yığınlama.
+- **GPU Hızlandırma (DirectML / CUDA / CoreML):** Desteklenen ekran kartlarında LaMa onarımını ve tespit aşamasını hızlandırma.
+- **Uçtan Uca Optik Geri Kazanım (Araştırma):** Mercan ve ince doku üzerindeki yarı saydam büyük bulanık lekeleri (bokeh) maskeleyip yeniden üretmek yerine altındaki gerçek dokuyu koruyarak temizleyen sinir ağı modelleri.
+
 ### Kaynak Koddan Çalıştırma ve Geliştirme
 
 ```powershell
@@ -132,6 +144,18 @@ No Python, command line, or extra tools required:
 | `Ctrl + Z` | Undo last brush stroke |
 | `\` (hold) | Peek at original photo |
 | `0` / `1` | Fit to screen / 100% zoom |
+
+### Roadmap
+
+**Near-Term**
+- **ML-Assisted Backscatter Detector (`ONNX`):** Train a lightweight segmentation model on community-contributed real underwater before/after pairs to separate backscatter from wrecks, coral, bubbles, and fish eyes with far less manual tweaking.
+- **Batch Processing Queue:** Queue multiple photos from a dive trip for sequential cleaning and export.
+- **macOS Installer (`.dmg`):** Automated native macOS builds and installer packages via GitHub Actions.
+
+**Mid & Long-Term**
+- **Adobe Lightroom Classic Plugin:** Direct right-click *"Edit in Gırgır"* integration with automatic stacking.
+- **GPU Acceleration (DirectML / CUDA / CoreML):** Hardware-accelerated LaMa inpainting and detection on supported GPUs.
+- **End-to-End Optical Restoration (Research):** Neural restoration models that subtract translucent large bokeh over coral and fine textures while preserving the underlying real detail instead of inpainting over it.
 
 ### Running from Source & Development
 
