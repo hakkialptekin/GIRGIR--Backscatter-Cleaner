@@ -83,7 +83,7 @@ jobs:
       - name: Build Girgir-Setup.exe Windows Installer (Inno Setup)
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.4.2" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.4.3" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
@@ -93,7 +93,7 @@ jobs:
       - name: Create versioned Girgir-Windows-Portable.zip backup and release notes
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.4.2" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.4.3" }
           $zipName = "dist/Girgir-v$ver-Windows-Portable.zip"
           $notesSrc = "release_notes/Girgir-v$ver-Changes.txt"
           $notesDist = "dist/Girgir-v$ver-Changes.txt"

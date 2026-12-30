@@ -23,31 +23,20 @@
       </label>
     </div>
 
-    <!-- Centered View Mode Tabs -->
-    <div class="seg-group top-center" role="group" aria-label="View Mode">
-      <button id="view-mask" class="seg-btn active" data-i18n="view_mask" data-i18n-title="view_mask_tip">Maskeyi Düzenle</button>
-      <button id="view-split" class="seg-btn" data-i18n="view_split" data-i18n-title="view_split_tip" disabled>Karşılaştır</button>
-      <button id="view-after" class="seg-btn" data-i18n="view_after" data-i18n-title="view_after_tip" disabled>Sonrası</button>
-      <button id="view-before" class="seg-btn" data-i18n="view_before" data-i18n-title="view_before_tip" disabled>Öncesi</button>
-    </div>
-
     <div class="top-actions">
-      <button id="btn-open-external" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_support_dev_tip">
+      <button id="btn-open-external" class="icon-action-btn" type="button" data-i18n-title="btn_support_dev_tip" aria-label="Support Development">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.2-5.2-6.8A3 3 0 0 1 8 4.9a3 3 0 0 1 5.2 1.9c0 3.6-5.2 6.8-5.2 6.8Z"/></svg>
-        <span data-i18n="btn_support_dev">Geliştirmeye Destek Ol</span>
       </button>
-      <button id="btn-open-feedback" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_feedback_tip">
+      <button id="btn-open-feedback" class="icon-action-btn" type="button" data-i18n-title="btn_feedback_tip" aria-label="Feedback">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6l-3.5 3V3.5Z"/></svg>
-        <span data-i18n="btn_feedback">Geri Bildirim</span>
       </button>
-      <button id="btn-open-help" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_help_tip">
+      <button id="btn-open-help" class="icon-action-btn" type="button" data-i18n-title="btn_help_tip" aria-label="Help">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.7c0 1.2-1.8 1.5-1.8 2.6"/><path d="M8 11.7h.01"/></svg>
-        <span data-i18n="btn_help">Yardım</span>
       </button>
-      <button id="btn-open-about" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_about_tip">
+      <button id="btn-open-about" class="icon-action-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>
-        <span data-i18n="btn_about">Hakkında</span>
       </button>
+      <div class="top-sep"></div>
       <div class="seg-group lang-switch" role="group" aria-label="Language">
         <button id="lang-tr" class="seg-btn active">TR</button>
         <button id="lang-en" class="seg-btn">EN</button>
@@ -56,76 +45,8 @@
   </header>
 
   <main class="workspace">
-    <!-- Left Column: Dedicated Canvas Tool Strip + Neutral Darkroom Viewport -->
+    <!-- Left Column: Full-Height Neutral Darkroom Viewport with Floating Docks -->
     <div class="editor-column">
-      <div class="canvas-toolbar">
-        <div class="ctb-left">
-          <div class="seg-group" role="group" aria-label="Canvas Tools">
-            <button id="tool-pan" class="seg-btn active" data-i18n-title="tool_pan_tip">
-              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2"/></svg>
-              <span data-i18n="tool_pan">Kaydır</span>
-            </button>
-            <button id="tool-eyedropper" class="seg-btn" data-i18n-title="tool_eyedropper_tip">
-              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a2.1 2.1 0 0 1 3 3l-1.4 1.4-3-3 1.4-1.4Z"/><path d="m9.1 3.9 3 3-5.8 5.8-3.3.8.8-3.3 5.3-6.3Z"/></svg>
-              <span data-i18n="tool_eyedropper">Partikül Seç</span>
-            </button>
-            <button id="tool-protect" class="seg-btn" data-i18n-title="tool_protect_tip">
-              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/></svg>
-              <span data-i18n="tool_protect">Koru</span>
-            </button>
-            <button id="tool-add" class="seg-btn" data-i18n-title="tool_add_tip">
-              <svg class="ico ico-red" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
-              <span data-i18n="tool_add">Ekle</span>
-            </button>
-            <button id="tool-erase" class="seg-btn" data-i18n-title="tool_erase_tip">
-              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 13.5 7-7a1.4 1.4 0 0 0 0-2L11.5 2.5a1.4 1.4 0 0 0-2 0l-7 7a1.4 1.4 0 0 0 0 2l2 2h9"/></svg>
-              <span data-i18n="tool_erase">Silgi</span>
-            </button>
-          </div>
-
-          <div id="post-clean-tools" class="seg-group" role="group" aria-label="Post-Clean Retouching">
-            <button id="tool-touchup" class="seg-btn" disabled data-i18n-title="tool_touchup_tip">
-              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
-              <span data-i18n="tool_touchup">Düzelt</span>
-            </button>
-            <button id="tool-restore" class="seg-btn" disabled data-i18n-title="tool_restore_tip">
-              <svg class="ico ico-amber" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 2.5V6h3.5"/></svg>
-              <span data-i18n="tool_restore">Orijinal</span>
-            </button>
-          </div>
-
-          <div class="brush-control" data-i18n-title="brush_tip">
-            <label for="brush-size-input" data-i18n="brush_label">Fırça</label>
-            <input id="brush-size" class="lr-range" type="range" min="4" max="300" value="48" data-default="48" />
-            <div class="brush-num-wrap">
-              <input id="brush-size-input" class="brush-num-input" type="number" min="4" max="300" step="1" value="48" inputmode="numeric" aria-label="Brush size (px)" />
-              <span class="brush-unit">px</span>
-            </div>
-          </div>
-
-          <div class="seg-group">
-            <button id="btn-auto-protect" class="seg-btn" disabled data-i18n-title="btn_auto_protect_tip">
-              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
-              <span data-i18n="btn_auto_protect">Özneyi Koru</span>
-            </button>
-          </div>
-
-          <div class="seg-group">
-            <button id="btn-undo" class="seg-btn" data-i18n="btn_undo" data-i18n-title="btn_undo_tip" disabled>Geri Al</button>
-            <button id="btn-redo" class="seg-btn" data-i18n="btn_redo" data-i18n-title="btn_redo_tip" disabled>Yinele</button>
-            <button id="btn-clear-strokes" class="seg-btn" data-i18n="btn_clear_brush" data-i18n-title="btn_clear_brush_tip">Boyamaları Sıfırla</button>
-          </div>
-        </div>
-
-        <div class="ctb-right">
-          <div class="seg-group">
-            <button id="btn-zoom-fit" class="seg-btn" data-i18n="btn_fit" data-i18n-title="btn_fit_tip">Sığdır</button>
-            <button id="btn-zoom-100" class="seg-btn" data-i18n="btn_100" data-i18n-title="btn_100_tip">%100</button>
-            <span id="zoom-label" class="zoom-readout">100%</span>
-          </div>
-        </div>
-      </div>
-
       <!-- Neutral Matte Darkroom Viewport -->
       <section id="viewport" class="viewport">
       <div id="dropzone" class="dropzone">
@@ -156,6 +77,80 @@
           <span class="split-tag tag-right" data-i18n="split_after">SONRASI</span>
         </div>
         <div id="brush-cursor" class="brush-cursor hidden"></div>
+        <div id="brush-hud" class="brush-hud hidden"></div>
+
+        <!-- Floating Left Glass Tool Dock -->
+        <nav id="floating-tool-dock" class="floating-dock dock-left" aria-label="Canvas Tools">
+          <button id="tool-pan" class="dock-ico-btn active" type="button" data-i18n-title="tool_pan_tip" aria-label="Pan">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2"/></svg>
+          </button>
+          <div class="dock-sep"></div>
+          <button id="tool-eyedropper" class="dock-ico-btn" type="button" data-i18n-title="tool_eyedropper_tip" aria-label="Pick Spot">
+            <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a2.1 2.1 0 0 1 3 3l-1.4 1.4-3-3 1.4-1.4Z"/><path d="m9.1 3.9 3 3-5.8 5.8-3.3.8.8-3.3 5.3-6.3Z"/></svg>
+          </button>
+          <button id="tool-protect" class="dock-ico-btn tool-green" type="button" data-i18n-title="tool_protect_tip" aria-label="Protect">
+            <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/></svg>
+          </button>
+          <button id="tool-add" class="dock-ico-btn tool-red" type="button" data-i18n-title="tool_add_tip" aria-label="Add">
+            <svg class="ico ico-red" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+          </button>
+          <button id="tool-erase" class="dock-ico-btn" type="button" data-i18n-title="tool_erase_tip" aria-label="Eraser">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 13.5 7-7a1.4 1.4 0 0 0 0-2L11.5 2.5a1.4 1.4 0 0 0-2 0l-7 7a1.4 1.4 0 0 0 0 2l2 2h9"/></svg>
+          </button>
+          <button id="btn-auto-protect" class="dock-ico-btn tool-green" type="button" disabled data-i18n-title="btn_auto_protect_tip" aria-label="Auto-Protect">
+            <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+          </button>
+          <div class="dock-sep"></div>
+          <div id="post-clean-tools" class="dock-group" role="group" aria-label="Post-Clean Retouching">
+            <button id="tool-touchup" class="dock-ico-btn" type="button" disabled data-i18n-title="tool_touchup_tip" aria-label="Touch-Up">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+            </button>
+            <button id="tool-restore" class="dock-ico-btn tool-amber" type="button" disabled data-i18n-title="tool_restore_tip" aria-label="Restore">
+              <svg class="ico ico-amber" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 2.5V6h3.5"/></svg>
+            </button>
+          </div>
+          <div class="dock-sep"></div>
+          <button id="btn-undo" class="dock-ico-btn" type="button" disabled data-i18n-title="btn_undo_tip" aria-label="Undo">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6.5a3.5 3.5 0 0 1 0 7H7"/><path d="M5.5 4.5 3 7l2.5 2.5"/></svg>
+          </button>
+          <button id="btn-redo" class="dock-ico-btn" type="button" disabled data-i18n-title="btn_redo_tip" aria-label="Redo">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7H6.5a3.5 3.5 0 0 0 0 7H9"/><path d="M10.5 4.5 13 7l-2.5 2.5"/></svg>
+          </button>
+          <button id="btn-clear-strokes" class="dock-ico-btn" type="button" data-i18n-title="btn_clear_brush_tip" aria-label="Clear Brush">
+            <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5M4 4.5l.7 8.2a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L12 4.5"/></svg>
+          </button>
+        </nav>
+
+        <!-- Floating Top-Center Contextual Tool Pill -->
+        <div id="floating-ctx-dock" class="floating-dock dock-top hidden">
+          <div id="ctx-brush-row" class="ctx-row" data-i18n-title="brush_tip">
+            <span id="ctx-tool-dot" class="ctx-dot"></span>
+            <span id="ctx-tool-name" class="ctx-label"></span>
+            <input id="brush-size" class="lr-range" type="range" min="4" max="300" value="48" data-default="48" />
+            <div class="brush-num-wrap">
+              <input id="brush-size-input" class="brush-num-input" type="number" min="4" max="300" step="1" value="48" inputmode="numeric" aria-label="Brush size (px)" />
+              <span class="brush-unit">px</span>
+            </div>
+            <span class="ctx-kbd" data-i18n="ctx_ctrl_scroll">Ctrl + Tekerlek</span>
+          </div>
+          <div id="ctx-eye-row" class="ctx-row hidden">
+            <span class="ctx-dot ctx-dot-accent"></span>
+            <span class="ctx-label" data-i18n="tool_eyedropper">Partikül Seç</span>
+            <span class="ctx-hint" data-i18n="ctx_eye_shift_hint">Shift + Tık: Hariç tut · Alt + Tık: Tam piksel</span>
+          </div>
+        </div>
+
+        <!-- Floating Bottom-Center View + Zoom Dock -->
+        <div id="floating-view-dock" class="floating-dock dock-bottom" role="group" aria-label="View Mode">
+          <button id="view-mask" class="seg-btn active" type="button" data-i18n="view_mask" data-i18n-title="view_mask_tip">Maskeyi Düzenle</button>
+          <button id="view-split" class="seg-btn" type="button" data-i18n="view_split" data-i18n-title="view_split_tip" disabled>Karşılaştır</button>
+          <button id="view-after" class="seg-btn" type="button" data-i18n="view_after" data-i18n-title="view_after_tip" disabled>Sonrası</button>
+          <button id="view-before" class="seg-btn" type="button" data-i18n="view_before" data-i18n-title="view_before_tip" disabled>Öncesi</button>
+          <div class="dock-vsep"></div>
+          <button id="btn-zoom-fit" class="seg-btn" type="button" data-i18n="btn_fit" data-i18n-title="btn_fit_tip">Sığdır</button>
+          <button id="btn-zoom-100" class="seg-btn" type="button" data-i18n="btn_100" data-i18n-title="btn_100_tip">%100</button>
+          <span id="zoom-label" class="zoom-readout">100%</span>
+        </div>
       </div>
 
       <div id="busy-overlay" class="busy-overlay hidden">
@@ -200,7 +195,7 @@
 
         <!-- Minimal Inline Photo Telemetry Header -->
         <div class="info-header">
-          <div class="info-file" id="photo-meta" data-i18n="no_image">Fotoğraf yok</div>
+          <div class="info-file" id="photo-meta">Fotoğraf yok</div>
           <div class="info-inline-stats">
             <span><b id="stat-spots">—</b> <em data-i18n="stat_spots">Leke</em></span>
             <span class="dot-sep">&middot;</span>
@@ -210,30 +205,39 @@
           </div>
         </div>
 
-        <!-- Active Eyedropper Drawer (compact & subtle when empty, expands cleanly when spots are picked) -->
+        <!-- Smart Eyedropper Drawer (compact 1-line bar when idle, auto-expands when active or has samples) -->
         <div class="eyedropper-block" id="eyedropper-panel">
-          <div class="block-head">
-            <span class="block-kicker" data-i18n="panel_eyedropper">Damlalık Eşleştirme</span>
-            <button id="btn-clear-samples" class="link-btn hidden" type="button" data-i18n="btn_clear_all">Tümünü Temizle</button>
+          <div id="eyedropper-compact-bar" class="eye-compact-bar" role="button" tabindex="0">
+            <span class="eye-compact-left">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a2.1 2.1 0 0 1 3 3l-1.4 1.4-3-3 1.4-1.4Z"/><path d="m9.1 3.9 3 3-5.8 5.8-3.3.8.8-3.3 5.3-6.3Z"/></svg>
+              <span data-i18n="eye_compact_label">Damlalık Eşleştirme (I)</span>
+            </span>
+            <span class="eye-compact-cta" data-i18n="eye_compact_cta">Seç</span>
           </div>
-          <p id="eyedropper-empty" class="eye-hint" data-i18n-html="eye_empty_html">
-            <b>Partikül Seç (I)</b> aracını seçip bir backscatter noktasına tıklayın. <b>Shift + Tık</b> ile hariç tutulacak (balık benekleri, kum, kabarcık) noktalar ekleyin.
-          </p>
-          <div id="sample-chips" class="sample-chips hidden"></div>
-
-          <div id="eyedropper-controls" class="hidden stack-md">
-            <div class="slider-row">
-              <div class="slider-top">
-                <label for="sample-tolerance" data-i18n="lbl_tolerance">Eşleşme Toleransı</label>
-                <span id="sample-tolerance-val" class="num-val">0.45</span>
-              </div>
-              <input id="sample-tolerance" class="lr-range" type="range" min="0.05" max="0.90" step="0.02" value="0.45" data-default="0.45" />
+          <div id="eyedropper-expanded" class="eye-expanded hidden">
+            <div class="block-head">
+              <span class="block-kicker" data-i18n="panel_eyedropper">Damlalık Eşleştirme</span>
+              <button id="btn-clear-samples" class="link-btn hidden" type="button" data-i18n="btn_clear_all">Tümünü Temizle</button>
             </div>
+            <p id="eyedropper-empty" class="eye-hint" data-i18n-html="eye_empty_html">
+              <b>Partikül Seç (I)</b> aracını seçip bir backscatter noktasına tıklayın. <b>Shift + Tık</b> ile hariç tutulacak (balık benekleri, kum, kabarcık) noktalar ekleyin.
+            </p>
+            <div id="sample-chips" class="sample-chips hidden"></div>
 
-            <label class="checkbox-row">
-              <input id="chk-combine-auto" type="checkbox" />
-              <span data-i18n="chk_combine_auto">Otomatik tespitleri de dahil et</span>
-            </label>
+            <div id="eyedropper-controls" class="hidden stack-md">
+              <div class="slider-row">
+                <div class="slider-top">
+                  <label for="sample-tolerance" data-i18n="lbl_tolerance">Eşleşme Toleransı</label>
+                  <span id="sample-tolerance-val" class="num-val">0.45</span>
+                </div>
+                <input id="sample-tolerance" class="lr-range" type="range" min="0.05" max="0.90" step="0.02" value="0.45" data-default="0.45" />
+              </div>
+
+              <label class="checkbox-row">
+                <input id="chk-combine-auto" type="checkbox" />
+                <span data-i18n="chk_combine_auto">Otomatik tespitleri de dahil et</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -319,8 +323,8 @@
           </div>
         </details>
 
-        <!-- Healing Engine Settings (Collapsed by default — smart defaults work out of the box) -->
-        <details class="lr-section">
+        <!-- Healing Engine Settings (Open by default for balanced sidebar & instant control) -->
+        <details class="lr-section" open>
           <summary class="lr-sec-head">
             <span class="sec-title" data-i18n="panel_heal">Temizleme</span>
           </summary>
@@ -344,21 +348,12 @@
           </div>
         </details>
 
-        <!-- Export Options & Community Training (Collapsed by default) -->
+        <!-- Extra Export Options & Community Training (Collapsed by default; format sits inline in footer) -->
         <details class="lr-section">
           <summary class="lr-sec-head">
             <span class="sec-title" data-i18n="panel_export">Dışa Aktar</span>
           </summary>
           <div class="lr-sec-body">
-            <div class="export-row">
-              <select id="export-fmt" class="lr-select">
-                <option value="original" data-i18n="opt_fmt_orig">Orijinal Format ve Bit Derinliği</option>
-                <option value="tiff16" data-i18n="opt_fmt_tiff16">16-bit Kayıpsız TIFF (Lightroom)</option>
-                <option value="png16" data-i18n="opt_fmt_png16">16-bit PNG</option>
-                <option value="png" data-i18n="opt_fmt_png8">8-bit PNG</option>
-                <option value="jpeg" data-i18n="opt_fmt_jpeg">Yüksek Kaliteli JPEG (%95)</option>
-              </select>
-            </div>
             <button id="btn-export-mask" class="btn btn-subtle full-width" disabled data-i18n="btn_export_mask" data-i18n-title="btn_export_mask_tip">
               Maskeyi PNG Olarak Kaydet
             </button>
@@ -369,13 +364,20 @@
         </details>
       </div>
 
-      <!-- Sticky Bottom Action Dock -->
+      <!-- Workflow-Aware Sticky Bottom Action Dock -->
       <div class="sidebar-dock">
         <div id="coverage-warning" class="warn-box hidden"></div>
         <div class="dock-row">
           <button id="btn-heal" class="btn btn-primary" style="flex:1" disabled data-i18n="btn_heal">Temizle</button>
-          <button id="btn-revert" class="btn btn-subtle hidden" data-i18n="btn_revert" data-i18n-title="btn_revert_tip">Geri Al</button>
-          <button id="btn-export" class="btn btn-subtle" disabled data-i18n="btn_save">Kaydet</button>
+          <button id="btn-revert" class="btn btn-subtle hidden" data-i18n="btn_revert" data-i18n-title="btn_revert_tip">Maskeye Dön</button>
+          <select id="export-fmt" class="lr-select dock-fmt-select hidden" aria-label="Export format">
+            <option value="original" data-i18n="opt_fmt_orig">Orijinal Format</option>
+            <option value="tiff16" data-i18n="opt_fmt_tiff16">16-bit TIFF</option>
+            <option value="png16" data-i18n="opt_fmt_png16">16-bit PNG</option>
+            <option value="png" data-i18n="opt_fmt_png8">8-bit PNG</option>
+            <option value="jpeg" data-i18n="opt_fmt_jpeg">JPEG (%95)</option>
+          </select>
+          <button id="btn-export" class="btn btn-primary hidden" disabled data-i18n="btn_save">Kaydet</button>
         </div>
         <div class="share-dock-row" data-i18n-title="share_toggle_tip">
           <label class="checkbox-row share-toggle">
@@ -949,7 +951,7 @@
           <div class="help-kbd-row"><span class="help-kbd">M</span><span data-i18n="help_sc_m">Maske / Karşılaştır geçişi</span></div>
           <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_space_h">Boşluk / H</span><span data-i18n="help_sc_pan">Görüntüyü kaydır</span></div>
           <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_hold_bs">\ (basılı)</span><span data-i18n="help_sc_peek">Orijinale göz at</span></div>
-          <div class="help-kbd-row"><span class="help-kbd">[ / ]</span><span data-i18n="help_sc_size">Fırça boyutu − / +</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_size">[ / ] · Ctrl+Tekerlek</span><span data-i18n="help_sc_size">Fırça boyutu − / +</span></div>
           <div class="help-kbd-row"><span class="help-kbd">Ctrl + Z</span><span data-i18n="help_sc_undo">Geri Al</span></div>
           <div class="help-kbd-row"><span class="help-kbd">Ctrl + Y / Shift+Z</span><span data-i18n="help_sc_redo">Yinele</span></div>
           <div class="help-kbd-row"><span class="help-kbd">0 / 1</span><span data-i18n="help_sc_zoom">Ekrana sığdır / %100</span></div>
@@ -973,7 +975,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.4.2</span>
+              <span id="about-version-pill" class="version-pill">v0.4.3</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -1010,7 +1012,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.4.2</span>
+            <span id="about-version" class="about-meta-val">v0.4.3</span>
           </div>
           <div class="about-meta-item about-meta-span">
             <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>
@@ -1076,7 +1078,7 @@
   </div>
 
   <footer class="statusbar">
-    <span id="status-msg" data-i18n="status_ready">Hazır. Başlamak için bir sualtı fotoğrafı sürükleyip bırakın.</span>
+    <span id="status-msg">Hazır. Başlamak için bir sualtı fotoğrafı sürükleyip bırakın.</span>
     <div class="status-right">
       <span class="shortcuts" data-i18n-html="shortcuts_html">Kısayollar: <b>S</b> Özneyi Koru &middot; <b>I</b> Partikül Seç &middot; <b>M</b> Maske &middot; <b>Boşluk</b> Kaydır &middot; <b>P</b> Koru &middot; <b>A</b> Ekle &middot; <b>[ ]</b> Boyut &middot; <b>\</b> Öncesi</span>
       <button id="btn-footer-about" class="creator-badge creator-btn" type="button" data-i18n="creator_credit" data-i18n-title="btn_about_tip">Geliştirici: Hakkı Alp Tekin</button>

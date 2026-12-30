@@ -2,6 +2,22 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.4.3] - 2026-12-30
+
+### Changed
+- **Floating Darkroom UI Redesign (`web/index.html`, `web/style.css`, `web/app.js`, `web/i18n.js`):**
+  - Removed the wrapping horizontal canvas toolbar and simplified the top header to brand + **Open Photo** + compact icon-only utilities + language switcher for maximum vertical canvas height.
+  - Added 3 translucent floating glass docks inside the viewport: left vertical tool/history dock, top-center contextual tool pill (active brush size + `Ctrl + Scroll` chip or Eyedropper hint), and bottom-center combined View + Zoom dock, with smart asymmetric `fitToView()` padding and automatic `BEFORE`/`AFTER` split-tag offset.
+  - Upgraded the right sidebar with a smart collapsible Eyedropper drawer (compact 1-line bar when idle, auto-expanding when Pick Spot is active or samples exist), **Cleaning / Temizleme** open by default, and a workflow-aware sticky footer (`Temizle` pre-clean → `Maskeye Dön` + inline format selector + primary `Kaydet` post-clean, eliminating the duplicate `Geri Al` label).
+
+### Added
+- **Proportional `Ctrl + Scroll` Brush Resizing:** Hold `Ctrl + Scroll` anywhere over the viewport to resize the brush smoothly (`±max(2, round(r * 0.14))`, clamped `4–300 px`) with a live cursor ring and transient `px` HUD pill, global WebView2 `Ctrl + Wheel` page-zoom lock, proportional `[` / `]` stepping, and updated Help/shortcut tooltips.
+
+### Fixed
+- **UI Polish & Language-Switch Fixes:** Fixed `#photo-meta` and `#status-msg` resetting on language switch, hid the amber coverage warning automatically outside Mask view, fixed long status-bar messages wrapping/clipping with single-line ellipsis + hover tooltip, and added `webview_profile/` to `.gitignore`.
+
+---
+
 ## [0.4.2] - 2026-12-30
 
 ### Fixed

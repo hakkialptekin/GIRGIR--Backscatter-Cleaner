@@ -9,6 +9,8 @@
     filename: "",
     imgW: 0,
     imgH: 0,
+    bitDepth: 0,
+    imgFormat: "",
     prevW: 0,
     prevH: 0,
     origImg: null,
@@ -85,6 +87,7 @@
     lastCoveragePct: 0,
     lastHealSec: null,
     updateInfo: null,
+    brushHudTimer: null,
 
     // External Before / After ("Support Development") donation pair
     extBeforeFile: null,
@@ -102,6 +105,7 @@
   const viewport = $("viewport");
   const splitHandle = $("split-handle");
   const brushCursor = $("brush-cursor");
+  const brushHud = $("brush-hud");
 
   const HEAL_STAGE_MAP = {
     "Preparing mask…": "stage_preparing",
@@ -123,7 +127,9 @@
   }
 
   function setStatus(msg) {
-    $("status-msg").textContent = msg;
+    const el = $("status-msg");
+    el.textContent = msg;
+    el.title = msg;
   }
 
   function setBusy(visible, text = null, { showProgress = false, cancellable = false } = {}) {
@@ -208,8 +214,18 @@
   $("lang-tr").addEventListener("click", () => window.I18N.setLang("tr"));
   $("lang-en").addEventListener("click", () => window.I18N.setLang("en"));
 
+  function renderPhotoMeta() {
+    if (!state.sessionId) {
+      $("photo-meta").textContent = t("no_image");
+      return;
+    }
+    $("photo-meta").textContent = `${state.filename} · ${state.imgW}×${state.imgH} · ${state.bitDepth}-bit ${state.imgFormat}`;
+  }
+
   window.addEventListener("bsc:langchange", () => {
+    renderPhotoMeta();
     renderSampleChips();
+    syncFloatingContextDock();
     renderAccelStatus();
     updateCoverageWarning(state.lastCoveragePct);
     renderUpdateBanner();
@@ -373,6 +389,77 @@
   }
 
   // ---------- View Mode Management ----------
+  function syncFooterDock() {
+    const hasCleaned = !!state.cleanedImg;
+    const inResultView = hasCleaned && state.viewMode !== "mask";
+    const healBtn = $("btn-heal");
+    const revertBtn = $("btn-revert");
+    const fmtSel = $("export-fmt");
+    const exportBtn = $("btn-export");
+
+    if (inResultView) {
+      healBtn.classList.add("hidden");
+      revertBtn.classList.remove("hidden");
+      fmtSel.classList.remove("hidden");
+      exportBtn.classList.remove("hidden", "btn-subtle");
+      exportBtn.classList.add("btn-primary");
+      exportBtn.disabled = false;
+    } else {
+      healBtn.classList.remove("hidden");
+      healBtn.disabled = !state.sessionId;
+      revertBtn.classList.add("hidden");
+      fmtSel.classList.add("hidden");
+      if (hasCleaned) {
+        exportBtn.classList.remove("hidden", "btn-primary");
+        exportBtn.classList.add("btn-subtle");
+        exportBtn.disabled = false;
+      } else {
+        exportBtn.classList.add("hidden");
+        exportBtn.disabled = true;
+      }
+    }
+  }
+
+  function syncEyedropperDrawer() {
+    const hasSamples = state.samples.length > 0 || state.negativeSamples.length > 0;
+    const expanded = state.tool === "eyedropper" || hasSamples;
+    $("eyedropper-compact-bar").classList.toggle("hidden", expanded);
+    $("eyedropper-expanded").classList.toggle("hidden", !expanded);
+  }
+
+  const TOOL_DOT_COLORS = {
+    protect: "#38c172",
+    add: "#e55353",
+    erase: "#e6e6e6",
+    touchup: "#4fb3ff",
+    restore: "#e59a38",
+  };
+
+  function syncFloatingContextDock() {
+    const dock = $("floating-ctx-dock");
+    const brushRow = $("ctx-brush-row");
+    const eyeRow = $("ctx-eye-row");
+    const isBrush = BRUSH_TOOLS.includes(state.tool);
+    const isEye = state.tool === "eyedropper";
+
+    if (isBrush) {
+      dock.classList.remove("hidden");
+      stage.classList.add("has-ctx-dock");
+      brushRow.classList.remove("hidden");
+      eyeRow.classList.add("hidden");
+      $("ctx-tool-dot").style.background = TOOL_DOT_COLORS[state.tool] || "#ffffff";
+      $("ctx-tool-name").textContent = t(`tool_${state.tool}`);
+    } else if (isEye) {
+      dock.classList.remove("hidden");
+      stage.classList.add("has-ctx-dock");
+      brushRow.classList.add("hidden");
+      eyeRow.classList.remove("hidden");
+    } else {
+      dock.classList.add("hidden");
+      stage.classList.remove("has-ctx-dock");
+    }
+  }
+
   function setViewMode(mode) {
     if ((mode === "split" || mode === "after") && !state.cleanedImg) {
       mode = "mask";
@@ -403,6 +490,9 @@
       updateSplitHandlePos();
     }
     syncPostCleanTools();
+    syncFloatingContextDock();
+    syncFooterDock();
+    updateCoverageWarning(state.lastCoveragePct);
     syncUndoRedoButtons();
     render();
   }
@@ -449,6 +539,7 @@
     state.negativeSamples.forEach((s, i) => addChip(s, `−#${i + 1} · ${s.est_area_px}px`, true));
 
     $("btn-heal").textContent = hasPos ? t("btn_heal_matched") : t("btn_heal");
+    syncEyedropperDrawer();
   }
 
   async function addEyedropperSample(nx, ny, exactNoSnap = false, negative = false) {
@@ -617,6 +708,8 @@
     state.detectedOwner = data.detected_owner || "";
     state.imgW = data.width;
     state.imgH = data.height;
+    state.bitDepth = data.bit_depth;
+    state.imgFormat = data.format;
     state.prevW = data.preview_width;
     state.prevH = data.preview_height;
     state.cleanedImg = null;
@@ -652,7 +745,7 @@
     $("btn-export").disabled = true;
     $("btn-export-mask").disabled = false;
     $("btn-open-donate").disabled = false;
-    $("photo-meta").textContent = `${data.width}×${data.height} · ${data.bit_depth}-bit ${data.format}`;
+    renderPhotoMeta();
     state.lastHealSec = null;
     $("stat-time").textContent = "—";
 
@@ -660,6 +753,7 @@
     fitToView();
     syncPostCleanTools();
     setViewMode("mask");
+    syncFooterDock();
     syncUndoRedoButtons();
     await requestMaskUpdate();
     setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
@@ -799,7 +893,7 @@
   function updateCoverageWarning(covPct) {
     state.lastCoveragePct = covPct;
     const box = $("coverage-warning");
-    if (covPct >= 8.0) {
+    if (covPct >= 8.0 && state.viewMode === "mask") {
       box.classList.remove("hidden");
       box.textContent = t("warn_coverage", { pct: covPct.toFixed(1) });
     } else {
@@ -930,6 +1024,7 @@
             $("stat-time").textContent = `${data.heal_s}${t("unit_sec")}`;
             syncPostCleanTools();
             setViewMode("split");
+            syncFooterDock();
             setBusy(false);
             setStatus(
               t("status_healed", {
@@ -975,6 +1070,7 @@
     $("stat-time").textContent = "—";
     syncPostCleanTools();
     setViewMode("mask");
+    syncFooterDock();
     syncUndoRedoButtons();
     await requestMaskUpdate();
     setStatus(t("status_reverted"));
@@ -1706,11 +1802,16 @@
   function fitToView() {
     if (!state.origImg) return;
     const rect = stage.getBoundingClientRect();
-    const pad = 24;
-    const scale = Math.min((rect.width - pad * 2) / state.prevW, (rect.height - pad * 2) / state.prevH, 1.5);
+    const padL = 62;
+    const padR = 24;
+    const padT = 22;
+    const padB = 58;
+    const availW = Math.max(80, rect.width - padL - padR);
+    const availH = Math.max(80, rect.height - padT - padB);
+    const scale = Math.min(availW / state.prevW, availH / state.prevH, 1.5);
     state.zoom = Math.max(0.05, scale);
-    state.panX = (rect.width - state.prevW * state.zoom) / 2;
-    state.panY = (rect.height - state.prevH * state.zoom) / 2;
+    state.panX = padL + (availW - state.prevW * state.zoom) / 2;
+    state.panY = padT + (availH - state.prevH * state.zoom) / 2;
     updateZoomLabel();
     render();
   }
@@ -2069,8 +2170,18 @@
     } else if (MASK_TOOLS.includes(tool) && state.origImg && state.viewMode !== "mask") {
       setViewMode("mask");
     }
+    syncFloatingContextDock();
+    syncEyedropperDrawer();
     render();
   }
+
+  $("eyedropper-compact-bar").addEventListener("click", () => setTool("eyedropper"));
+  $("eyedropper-compact-bar").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      setTool("eyedropper");
+    }
+  });
 
   $("tool-pan").addEventListener("click", () => setTool("pan"));
   $("tool-eyedropper").addEventListener("click", () => setTool("eyedropper"));
@@ -2459,10 +2570,35 @@
     if (state.tool === "eyedropper") render();
   });
 
+  // Prevent accidental WebView2 / browser UI zooming on Ctrl + Wheel anywhere
+  window.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey || e.metaKey) e.preventDefault();
+    },
+    { passive: false }
+  );
+
+  // Proportional Ctrl + Scroll brush resizing anywhere inside the viewport
+  viewport.addEventListener(
+    "wheel",
+    (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      if (!state.origImg) return;
+      const rect = stage.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      stepBrushProportional(e.deltaY < 0 ? 1 : -1, { x: sx, y: sy });
+    },
+    { passive: false }
+  );
+
   canvas.addEventListener(
     "wheel",
     (e) => {
       if (!state.origImg) return;
+      if (e.ctrlKey || e.metaKey) return;
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -2546,6 +2682,33 @@
       const d = clamped * 2;
       brushCursor.style.width = `${d}px`;
       brushCursor.style.height = `${d}px`;
+    }
+  }
+
+  function stepBrushProportional(direction, hudPos = null) {
+    const step = Math.max(2, Math.round(state.brushRadius * 0.14));
+    setBrushRadius(state.brushRadius + direction * step);
+    if (hudPos) {
+      const d = state.brushRadius * 2;
+      brushCursor.classList.remove("hidden");
+      brushCursor.style.width = `${d}px`;
+      brushCursor.style.height = `${d}px`;
+      brushCursor.style.left = `${hudPos.x}px`;
+      brushCursor.style.top = `${hudPos.y}px`;
+      brushCursor.style.borderColor = TOOL_DOT_COLORS[state.tool] || "#ffffff";
+
+      brushHud.textContent = `${state.brushRadius} px`;
+      brushHud.style.left = `${Math.max(8, Math.min(stage.clientWidth - 70, hudPos.x + 18))}px`;
+      brushHud.style.top = `${Math.max(12, hudPos.y - 26)}px`;
+      brushHud.classList.remove("hidden");
+
+      if (state.brushHudTimer) clearTimeout(state.brushHudTimer);
+      state.brushHudTimer = setTimeout(() => {
+        brushHud.classList.add("hidden");
+        if (!BRUSH_TOOLS.includes(state.tool) || state.spaceHeld) {
+          brushCursor.classList.add("hidden");
+        }
+      }, 650);
     }
   }
 
@@ -2713,9 +2876,9 @@
     } else if (e.key === "1") {
       zoomTo100();
     } else if (e.key === "[") {
-      setBrushRadius(state.brushRadius - 8);
+      stepBrushProportional(-1);
     } else if (e.key === "]") {
-      setBrushRadius(state.brushRadius + 8);
+      stepBrushProportional(1);
     } else if (e.key === "?") {
       e.preventDefault();
       openHelpModal("tools");
@@ -2796,8 +2959,12 @@
 
   // Boot with Turkish default (or saved preference)
   window.I18N.applyDomTranslations();
+  renderPhotoMeta();
+  setStatus(t("status_ready"));
   setShareTrainingConsent(state.shareTrainingEnabled, false);
   renderSampleChips();
+  syncFloatingContextDock();
+  syncFooterDock();
   refreshStatus();
   checkForUpdates();
 

@@ -1,0 +1,19 @@
+Girgir v0.4.3 - 2026-12-30
+===========================
+
+Note for v0.4.1 / v0.4.2 users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Changed:
+- Floating Darkroom UI Redesign: Removed the wrapping horizontal canvas toolbar and simplified the top bar to brand, Open Photo, compact utility icons, and TR/EN switch for maximum photo height.
+- Added 3 translucent floating glass docks: left vertical tool/history dock, top-center contextual brush/eyedropper pill, and bottom-center combined View + Zoom dock with smart fit padding and automatic split-tag clearance.
+- Upgraded the right sidebar with a smart collapsible Eyedropper drawer (auto-expands when active or when samples exist), Cleaning/Temizleme expanded by default, and a workflow-aware sticky footer (Clean pre-heal -> Back to Mask + inline format selector + primary Save post-heal).
+
+Added:
+- Proportional Ctrl + Scroll Brush Resizing: Hold Ctrl + Scroll anywhere over the viewport to resize the brush smoothly with a live cursor ring and transient px HUD pill, WebView2 UI-zoom lock, proportional [ / ] stepping, and updated Help/shortcut tooltips.
+
+Fixed:
+- Fixed photo metadata and status text resetting when switching languages.
+- Automatically hides the high-coverage warning outside Edit Mask view.
+- Fixed long status-bar messages overflowing with single-line ellipsis and hover tooltip, and widened bottom/top floating dock clearance.
+- Added webview_profile/ to .gitignore.
