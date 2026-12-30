@@ -14,8 +14,10 @@
     prevW: 0,
     prevH: 0,
     origImg: null,
+    maskBaseImg: null,
     cleanedImg: null,
     maskImg: null,
+    passCount: 1,
 
     // Offscreen brush canvases at preview resolution
     protectCanvas: document.createElement("canvas"),
@@ -436,7 +438,7 @@
     const hasCleaned = !!state.cleanedImg;
     const inResultView = hasCleaned && state.viewMode !== "mask";
     const healBtn = $("btn-heal");
-    const revertBtn = $("btn-revert");
+    const postPassRow = $("post-pass-row");
     const fmtSel = $("export-fmt");
     const exportBtn = $("btn-export");
 
@@ -444,7 +446,7 @@
       const roundtripAvail = !!(state.launchedFromArg && state.sourcePath);
       const saveInplace = roundtripAvail && $("chk-save-inplace").checked;
       healBtn.classList.add("hidden");
-      revertBtn.classList.remove("hidden");
+      postPassRow.classList.remove("hidden");
       $("roundtrip-row").classList.toggle("hidden", !roundtripAvail);
       fmtSel.classList.toggle("hidden", saveInplace);
       exportBtn.classList.remove("hidden", "btn-subtle");
@@ -454,7 +456,7 @@
     } else {
       healBtn.classList.remove("hidden");
       healBtn.disabled = !state.sessionId;
-      revertBtn.classList.add("hidden");
+      postPassRow.classList.add("hidden");
       $("roundtrip-row").classList.add("hidden");
       fmtSel.classList.add("hidden");
       exportBtn.textContent = t("btn_save");
@@ -785,6 +787,7 @@
         const verStr = `v${data.app_version}`;
         $("about-version").textContent = verStr;
         $("about-version-pill").textContent = verStr;
+        $("top-version-label").textContent = verStr;
       }
 
       const sel = $("detector-select");
@@ -897,12 +900,14 @@
     clearLiveStroke();
 
     state.origImg = await loadImg(data.original_url);
+    state.maskBaseImg = state.origImg;
+    state.passCount = 1;
 
     $("dropzone").classList.add("hidden");
     stage.classList.remove("hidden");
     $("btn-heal").disabled = false;
     $("btn-auto-protect").disabled = !state.subjectProtectAvailable;
-    $("btn-revert").classList.add("hidden");
+    $("post-pass-row").classList.add("hidden");
     $("btn-export").disabled = true;
     $("btn-export-mask").disabled = false;
     $("btn-open-donate").disabled = false;
@@ -1328,7 +1333,7 @@
             state.canPostRedo = !!data.can_redo;
             clearLiveStroke();
             $("btn-export").disabled = false;
-            $("btn-revert").classList.remove("hidden");
+            $("post-pass-row").classList.remove("hidden");
             $("stat-spots").textContent = data.spots_detected;
             $("stat-coverage").textContent = `${data.coverage_pct}%`;
             state.lastHealSec = data.heal_s;
@@ -1379,7 +1384,7 @@
     state.canPostRedo = false;
     clearLiveStroke();
     $("btn-export").disabled = true;
-    $("btn-revert").classList.add("hidden");
+    $("post-pass-row").classList.add("hidden");
     state.lastHealSec = null;
     $("stat-time").textContent = "—";
     syncPostCleanTools();
@@ -1388,6 +1393,54 @@
     syncUndoRedoButtons();
     await requestMaskUpdate();
     setStatus(t("status_reverted"));
+  });
+
+  // ---------- 2nd-Pass Iterative Clean ----------
+  $("btn-second-pass").addEventListener("click", async () => {
+    if (!state.sessionId || !state.cleanedImg) return;
+    const det = $("detector-select").value;
+    setBusy(true, t("busy_second_pass"));
+    try {
+      const res = await fetch(
+        `/api/session/${state.sessionId}/commit-pass?detector=${encodeURIComponent(det)}`,
+        { method: "POST" }
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_second_pass"));
+      }
+      const data = await res.json();
+      state.maskBaseImg = await loadImg(data.working_url);
+      state.passCount = data.pass_count || state.passCount + 1;
+      state.cleanedImg = null;
+      state.samples = [];
+      state.negativeSamples = [];
+      renderSampleChips();
+      syncEyedropperDrawer();
+      state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+      state.blobExcludeCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+      state.speckFinderActive = false;
+      state.speckCacheKey = "";
+      $("btn-speck-finder").classList.remove("active");
+      state.canPostUndo = false;
+      state.canPostRedo = false;
+      clearLiveStroke();
+      $("btn-export").disabled = true;
+      $("post-pass-row").classList.add("hidden");
+      state.lastHealSec = null;
+      $("stat-time").textContent = "—";
+      syncPostCleanTools();
+      setViewMode("mask");
+      syncFooterDock();
+      syncUndoRedoButtons();
+      await requestMaskUpdate();
+      setStatus(t("status_second_pass", { n: state.passCount, ms: data.detect_ms }));
+    } catch (err) {
+      await showAppAlert(err.message);
+      setStatus(formatErr(err.message));
+    } finally {
+      setBusy(false);
+    }
   });
 
   // ---------- Export (Native Save As + Browser Fallback) ----------
@@ -2742,7 +2795,13 @@
       ctx.fillStyle = "#000000";
       ctx.fillRect(state.panX, state.panY, drawW, drawH);
     } else {
-      ctx.drawImage(state.origImg, state.panX, state.panY, drawW, drawH);
+      ctx.drawImage(
+        effectiveMode === "mask" ? state.maskBaseImg || state.origImg : state.origImg,
+        state.panX,
+        state.panY,
+        drawW,
+        drawH
+      );
     }
 
     drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH, activeOverlayOriginX);
@@ -2876,7 +2935,7 @@
         }
       } else {
         ctx.drawImage(
-          state.origImg,
+          state.viewMode === "mask" ? state.maskBaseImg || state.origImg : state.origImg,
           pt.x - srcHalf,
           pt.y - srcHalf,
           srcHalf * 2,
@@ -3703,12 +3762,75 @@
     el.style.setProperty("--fill", `${Math.max(0, Math.min(100, pct)).toFixed(1)}%`);
   }
 
+  const MASK_PRESETS = {
+    silt: {
+      sensitivity: "0.68",
+      "halo-px": "1",
+      "min-area": "2",
+      "max-area": "4500",
+      roundness: "0.20",
+      "max-bg": "0.88",
+    },
+    balanced: {
+      sensitivity: "0.55",
+      "halo-px": "3",
+      "min-area": "3",
+      "max-area": "18000",
+      roundness: "0.25",
+      "max-bg": "0.88",
+    },
+    bokeh: {
+      sensitivity: "0.48",
+      "halo-px": "4",
+      "min-area": "12",
+      "max-area": "35000",
+      roundness: "0.30",
+      "max-bg": "0.90",
+    },
+  };
+  const SLIDER_FMTS = {
+    sensitivity: (v) => Number(v).toFixed(2),
+    "halo-px": (v) => `${v} px`,
+    "min-area": (v) => `${v} px`,
+    "max-area": (v) => `${v} px`,
+    roundness: (v) => Number(v).toFixed(2),
+    "max-bg": (v) => Number(v).toFixed(2),
+  };
+
+  function syncActivePreset() {
+    let matched = "";
+    for (const [name, vals] of Object.entries(MASK_PRESETS)) {
+      if (Object.entries(vals).every(([k, v]) => Number($(k).value) === Number(v))) {
+        matched = name;
+        break;
+      }
+    }
+    for (const name of Object.keys(MASK_PRESETS)) {
+      $(`preset-${name}`)?.classList.toggle("active", name === matched);
+    }
+  }
+
+  for (const [name, vals] of Object.entries(MASK_PRESETS)) {
+    $(`preset-${name}`)?.addEventListener("click", () => {
+      for (const [k, v] of Object.entries(vals)) {
+        const el = $(k);
+        el.value = v;
+        $(`${k}-val`).textContent = SLIDER_FMTS[k](v);
+        syncSliderFill(el);
+      }
+      syncActivePreset();
+      if (state.origImg && state.viewMode !== "mask") setViewMode("mask");
+      if (state.sessionId) requestMaskUpdate();
+    });
+  }
+
   function bindSlider(id, valId, fmt, triggersMask = true) {
     const el = $(id);
     const out = $(valId);
     const update = (fromUser) => {
       out.textContent = fmt(el.value);
       syncSliderFill(el);
+      if (id in SLIDER_FMTS) syncActivePreset();
       if (triggersMask && fromUser) scheduleMaskUpdate(55, true);
     };
     el.addEventListener("input", () => update(true));
@@ -3895,6 +4017,7 @@
       $(k).value = v;
       $(k).dispatchEvent(new Event("input"));
     }
+    syncActivePreset();
   });
 
   $("btn-zoom-fit").addEventListener("click", fitToView);
@@ -4173,6 +4296,7 @@
   setStatus(t("status_ready"));
   setShareTrainingConsent(state.shareTrainingEnabled, false);
   setMaskColorMode(state.maskColorMode, { announce: false });
+  syncActivePreset();
   renderSampleChips();
   syncFloatingContextDock();
   syncFooterDock();

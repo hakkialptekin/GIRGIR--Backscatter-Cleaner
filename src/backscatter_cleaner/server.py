@@ -269,11 +269,19 @@ class PhotoSession:
     negative_samples: list[EyedropperSample] = field(default_factory=list)
     cleaned_rgb: Optional[np.ndarray] = None
     cleaned_preview_bytes: Optional[bytes] = None
+    working_rgb: Optional[np.ndarray] = None
+    working_preview_bytes: Optional[bytes] = None
+    pass_count: int = 1
     last_full_mask: Optional[np.ndarray] = None
     post_undo_stack: list[PostEditDiff] = field(default_factory=list)
     post_redo_stack: list[PostEditDiff] = field(default_factory=list)
     heal_job: HealJobState = field(default_factory=HealJobState)
     created_at: float = field(default_factory=time.time)
+
+
+def _active_input_rgb(sess: PhotoSession) -> np.ndarray:
+    """Return the active source image for detection/sampling/healing (supports 2nd-pass cleaning)."""
+    return sess.working_rgb if sess.working_rgb is not None else sess.image.rgb
 
 
 def _decode_b64_mask(b64_str: Optional[str]) -> Optional[np.ndarray]:
@@ -580,7 +588,7 @@ def _compute_session_mask(
     sample_mask: Optional[np.ndarray] = None
     sample_stats: Optional[MaskStats] = None
     if use_samples:
-        rgb_arr = sess.image.rgb if full_res else sess.preview_rgb
+        rgb_arr = _active_input_rgb(sess) if full_res else sess.preview_rgb
         sig_arr = sess.detection.local_sigma if full_res else sess.preview_sigma
         sample_mask, sample_stats = match_similar_spots(
             rgb_arr,
@@ -679,7 +687,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             feather_sigma=req.feather_sigma,
         )
         cleaned_rgb, h_stats = healer.heal(
-            sess.image.rgb,
+            _active_input_rgb(sess),
             full_mask,
             params=h_params,
             protect_mask=prot,
@@ -992,7 +1000,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         if req.snap_radius_px is not None:
             full_snap = max(0, int(round(req.snap_radius_px / max(0.05, sess.preview_scale))))
         samp = extract_spot_sample(
-            sess.image.rgb,
+            _active_input_rgb(sess),
             nx=float(np.clip(req.nx, 0.0, 1.0)),
             ny=float(np.clip(req.ny, 0.0, 1.0)),
             sample_id=sample_id,
@@ -1040,7 +1048,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         t0 = time.perf_counter()
         try:
             det = get_detector(detector)
-            det_res = det.detect(sess.image.rgb)
+            det_res = det.detect(_active_input_rgb(sess))
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
 
@@ -1059,6 +1067,70 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
         return Response(content=sess.original_preview_bytes, media_type="image/jpeg")
+
+    @app.get("/api/session/{sid}/working")
+    def api_working(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        data = sess.working_preview_bytes if sess.working_preview_bytes is not None else sess.original_preview_bytes
+        return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/session/{sid}/commit-pass")
+    def api_commit_pass(sid: str, detector: str = Query("classical")):
+        """Promote the cleaned result as input for a 2nd detection/heal pass.
+
+        Preserves ``sess.image`` untouched so Split Compare, Restore Brush, and
+        before/after donation always reference the true original photo.
+        """
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before starting a 2nd pass")
+        if sess.heal_job.state == "running":
+            sess.heal_job.cancel_event.set()
+
+        t0 = time.perf_counter()
+        sess.working_rgb = sess.cleaned_rgb.copy()
+        sess.working_preview_bytes = sess.cleaned_preview_bytes or encode_preview_image(
+            sess.working_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93
+        )
+        sess.pass_count += 1
+
+        if sess.preview_scale < 1.0:
+            sess.preview_rgb = cv2.resize(
+                sess.working_rgb,
+                (sess.preview_width, sess.preview_height),
+                interpolation=cv2.INTER_AREA,
+            ).astype(np.float32)
+        else:
+            sess.preview_rgb = sess.working_rgb
+
+        try:
+            det = get_detector(detector)
+            det_res = det.detect(sess.working_rgb)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
+
+        sess.detection = det_res
+        sess.preview_prob, sess.preview_bg, sess.preview_sigma = _build_preview_maps(
+            det_res, sess.preview_width, sess.preview_height, sess.preview_scale
+        )
+        sess.samples.clear()
+        sess.negative_samples.clear()
+        sess.cleaned_rgb = None
+        sess.cleaned_preview_bytes = None
+        sess.post_undo_stack.clear()
+        sess.post_redo_stack.clear()
+        sess.heal_job = HealJobState(state="idle")
+
+        return {
+            "pass_count": sess.pass_count,
+            "detector": det_res.detector_name,
+            "detect_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "working_url": f"/api/session/{sid}/working?t={int(time.time() * 1000)}",
+        }
 
     @app.post("/api/session/{sid}/auto-protect")
     def api_auto_protect(sid: str, req: Optional[AutoProtectRequest] = None):

@@ -271,15 +271,20 @@ def match_similar_spots(
             bg_cache[bucket] = (bg_rgb, bg_l, sig)
         return bg_cache[bucket]
 
-    combined_seed = np.zeros((h, w), dtype=np.uint8)
-    combined_skirt = np.zeros((h, w), dtype=np.uint8)
+    combined_tiers = {
+        1: np.zeros((h, w), dtype=np.uint8),
+        2: np.zeros((h, w), dtype=np.uint8),
+        3: np.zeros((h, w), dtype=np.uint8),
+    }
     total_spots = 0
 
-    max_bg_diff = 0.20 + 0.55 * tol
-    max_color_dist = 0.22 + 0.58 * tol
+    max_bg_diff = 0.14 + 0.40 * tol
+    max_color_dist = 0.14 + 0.38 * tol
     max_color_dist_sq = max_color_dist * max_color_dist
-    min_cos = max(0.68, 0.96 - 0.26 * tol)
+    min_cos = max(0.72, 0.96 - 0.22 * tol)
     min_cos_sq = min_cos * min_cos
+    snr_floor = max(1.3, 2.3 - 1.1 * tol)
+    res_halo_scale = float(np.clip(max(h, w) / 1800.0, 0.5, 1.0))
     eff_round = roundness * (1.0 - 0.35 * tol)
 
     for samp in samples:
@@ -287,17 +292,21 @@ def match_similar_spots(
         area_work = max(2.0, samp.est_area_px * area_scale)
         bg_rgb, bg_luma, loc_sig = get_bg(rad_work)
 
-        # 1. Cheap scalar gates across full working image first
+        # 1. Cheap scalar gates across full working image first (with local noise SNR floor)
         delta_luma = np.maximum(0.0, luma_smooth - bg_luma)
-        min_dl = max(0.014, samp.delta_luma * (0.72 - 0.56 * tol))
-        max_dl = samp.delta_luma * (1.8 + 4.5 * tol) + 0.15
-        cond_dl = (delta_luma >= min_dl) & (delta_luma <= max_dl)
+        base_min_dl = max(0.022, samp.delta_luma * (0.76 - 0.48 * tol))
+        if samp.delta_luma < 0.03:
+            # User explicitly clicked a faint speck: match its contrast while still beating local noise
+            base_min_dl = max(0.016, samp.delta_luma * (0.85 - 0.30 * tol))
+        min_dl_map = np.maximum(base_min_dl, snr_floor * loc_sig)
+        max_dl = samp.delta_luma * (1.8 + 4.0 * tol) + 0.15
+        cond_dl = (delta_luma >= min_dl_map) & (delta_luma <= max_dl)
 
         # Gradient-invariant local background proximity
         cond_bg = np.abs(bg_luma - samp.bg_luma) <= max_bg_diff
 
         # Backscatter-immune texture rejection (protects wrecks/coral unless user sampled ON texture)
-        allowed_sig = max(samp.local_sigma * (1.45 + 1.3 * tol), 0.014 + 0.024 * tol)
+        allowed_sig = max(samp.local_sigma * (1.35 + 1.1 * tol), 0.012 + 0.020 * tol)
         cond_tex = (loc_sig <= allowed_sig) | (delta_luma >= 4.2 * loc_sig + 0.06)
 
         pre_cand = cond_dl & cond_bg & cond_tex
@@ -412,33 +421,52 @@ def match_similar_spots(
                 keep[clicked_lbl - 1] = True
 
             total_spots += int(np.count_nonzero(keep))
-            lut = np.zeros(num_cc, dtype=np.uint8)
-            lut[1:][keep] = 255
-            seed_k = lut[labels]
-            combined_seed = cv2.bitwise_or(combined_seed, seed_k)
 
-            # Soft hysteresis skirt for hazy sampled bokeh orbs
-            skirt_dl = max(0.010, samp.delta_luma * 0.22)
-            skirt_bin = ((delta_luma >= skirt_dl) & cond_tex).astype(np.uint8)
-            cap_r = max(6, min(18, int(round(rad_work * 0.8 + halo_px + 4))))
-            cap = cv2.dilate(seed_k, _ellipse_kernel(cap_r))
-            skirt_bounded = cv2.bitwise_and(skirt_bin, (cap > 0).astype(np.uint8))
-            n_sk, sk_lbls = cv2.connectedComponents(skirt_bounded, connectivity=8)
-            if n_sk > 1:
-                touching = np.unique(sk_lbls[seed_k > 0])
-                touching = touching[touching > 0]
-                lut_sk = np.zeros(n_sk, dtype=np.uint8)
-                lut_sk[touching] = 255
-                combined_skirt = cv2.bitwise_or(combined_skirt, lut_sk[sk_lbls])
+            # Partition kept spots into 3 size tiers so pinpoint specks never receive
+            # large bokeh hysteresis skirts or oversized halo dilation.
+            is_small = keep & (areas <= 16.0)
+            is_med = keep & (areas > 16.0) & (areas <= 180.0)
+            is_large = keep & (areas > 180.0)
 
-    expanded = cv2.bitwise_or(combined_seed, combined_skirt)
+            for tid, mask_sel in ((1, is_small), (2, is_med), (3, is_large)):
+                if not np.any(mask_sel):
+                    continue
+                lut = np.zeros(num_cc, dtype=np.uint8)
+                lut[1:][mask_sel] = 255
+                seed_t = lut[labels]
+                # Only grow hysteresis skirt for medium/large spots (skip tiny pinpoint specks)
+                if tid >= 2:
+                    skirt_dl = np.maximum(max(0.016, samp.delta_luma * 0.35), 1.5 * loc_sig)
+                    skirt_bin = ((delta_luma >= skirt_dl) & cond_bg & cond_tex).astype(np.uint8)
+                    if tid == 2:
+                        cap_r = max(2, min(8, int(round(rad_work * 0.55 + 2))))
+                    else:
+                        cap_r = max(4, min(16, int(round(rad_work * 0.65 + 3))))
+                    cap = cv2.dilate(seed_t, _ellipse_kernel(cap_r))
+                    skirt_bounded = cv2.bitwise_and(skirt_bin, (cap > 0).astype(np.uint8))
+                    n_sk, sk_lbls = cv2.connectedComponents(skirt_bounded, connectivity=8)
+                    if n_sk > 1:
+                        touching = np.unique(sk_lbls[seed_t > 0])
+                        touching = touching[touching > 0]
+                        if touching.size > 0:
+                            lut_sk = np.zeros(n_sk, dtype=np.uint8)
+                            lut_sk[touching] = 255
+                            seed_t = cv2.bitwise_or(seed_t, lut_sk[sk_lbls])
+                combined_tiers[tid] = cv2.bitwise_or(combined_tiers[tid], seed_t)
 
-    # Safety halo dilation
+    # Size-stratified, resolution-aware safety halo dilation
     halo = max(0, int(halo_px))
-    if halo > 0 and np.any(expanded):
-        final_mask = cv2.dilate(expanded, _ellipse_kernel(halo))
-    else:
-        final_mask = expanded
+    h1 = min(1, halo) if halo > 0 else 0
+    h2 = max(1, int(round(halo * res_halo_scale))) if halo > 0 else 0
+    h3 = halo
+    final_mask = np.zeros((h, w), dtype=np.uint8)
+    for tid, hr in ((1, h1), (2, h2), (3, h3)):
+        tm = combined_tiers[tid]
+        if not np.any(tm):
+            continue
+        if hr > 0:
+            tm = cv2.dilate(tm, _ellipse_kernel(hr))
+        final_mask = cv2.bitwise_or(final_mask, tm)
 
     # Merge manual Add brush (red)
     if add_mask is not None:

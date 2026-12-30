@@ -185,21 +185,21 @@ def build_mask(
             halo = max(0, int(params.halo_px))
             low_bin: Optional[np.ndarray] = None
             if params.adaptive_halo:
-                low_thresh = min(threshold * 0.25, 0.06)
+                low_thresh = min(threshold * 0.35, 0.14)
                 low_bin = (prob_map >= low_thresh).astype(np.uint8)
 
             tier_specs = (
                 (
                     1,
                     bool(np.any(is_small)),
-                    min(4, max(2, halo)),
+                    min(2, max(1, halo // 2)),
                     min(halo, max(1, halo // 2)) if halo > 0 else 0,
                     False,
                 ),
                 (
                     2,
                     bool(np.any(is_med)),
-                    min(10, max(5, halo + 4)),
+                    min(7, max(3, halo + 2)),
                     halo,
                     False,
                 ),

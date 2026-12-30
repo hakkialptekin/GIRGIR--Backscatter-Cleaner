@@ -2,6 +2,29 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.2] - 2026-12-30
+
+### Added
+- **1-Click Scene Presets (`web/index.html`, `web/style.css`, `web/app.js`, `web/i18n.js`):** Added compact **Fine Silt / İnce Silt** (`halo 1 px`, `sens 0.68`, tighter max area), **Balanced / Dengeli** (default), and **Large Bokeh / Büyük Bokeh** (`halo 4 px`, `sens 0.48`, larger spots) preset buttons at the top of *Mask Controls*.
+- **2nd-Pass Iterative Cleaning (`server.py`, `web/index.html`, `web/app.js`):** Added **`POST /api/session/{sid}/commit-pass`** and **`GET /api/session/{sid}/working`** plus a **`2nd Pass / 2. Tur Temizle`** action in the post-clean footer dock. Promotes the Pass-1 healed image as the input for a fresh detection pass while preserving the user's green Protect mask and keeping the true original untouched for Split Compare, Restore Brush, and before/after training donations.
+- **Multi-Subject AI Auto-Protect (`subject_protect.py`):** Added a guarded 2nd `u2netp` pass (seamlessly Telea-inpainting the primary foreground subject on a 320×320 copy) so secondary subjects such as a background scuba diver behind a turtle are automatically protected alongside the foreground subject without hallucinating on empty water or single-subject scenes.
+
+### Changed
+- **Top-Bar Redesign (`web/index.html`, `web/i18n.js`, `web/app.js`, `web/style.css`):** Upgraded the header bar to clearly labeled **`Fotoğraf Paylaş`**, **`Geri Bildirim`**, and **`Yardım`** buttons alongside a clickable **`v0.5.2`** version pill.
+- **Updated Auto-Protect Copy (`web/i18n.js`):** Clarified Turkish and English tooltips, Help modal description, and status messages to reflect multi-subject detection (foreground + background subjects).
+
+### Fixed
+- **Turtle Test Dense-Silt & Secondary-Subject Fixes:**
+  - **`eyedropper.py`:** Added a local-noise SNR floor (`snr_floor * loc_sig`), tightened background/color distance bounds, and switched from uniform halo/skirt dilation to 3-tier size-stratified, resolution-aware expansion so clicking faint pinpoint silt no longer floods 61% of the image into a solid red wall.
+  - **`healer.py`:** Added `distanceTransform` inscribed-radius routing so sprawling thin dense-speck webs heal via full-resolution local Telea instead of squishing to 512×512 LaMa, and made LaMa hole dilation density-aware (skipped when crop coverage `>18%`, expanding only `commit_local` bokeh outer boundaries, and always subtracting `protect_mask`).
+  - **`detector.py`:** Added wide-scale dark-subject silhouette adjacency suppression (protecting bright gear such as white scuba tanks & camera housings attached to a dark diver while leaving Scale 1 fine silt detectable), tightened top-border/elongated water-surface wave suppression, and recomputed `local_sigma_small` after 2-pass dense-snow background recovery.
+  - **`mask_ops.py`:** Raised adaptive hysteresis `low_thresh` (`0.06` → `0.14`) and tightened Tier 1/2 skirt `cap_radius` so specks stay crisp instead of bloating into large merged blobs.
+
+### Tests
+- Added 3 automated regression tests covering the Turtle Test dense-silt/secondary-diver scenario, multi-subject Auto-Protect, and 2nd-pass iterative cleaning (`39` total passing tests).
+
+---
+
 ## [0.5.1] - 2026-12-30
 
 ### Added

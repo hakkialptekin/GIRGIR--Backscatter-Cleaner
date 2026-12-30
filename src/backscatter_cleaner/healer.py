@@ -512,6 +512,7 @@ class BackscatterHealer:
         cancel_event: Optional[threading.Event],
         progress_cb: Optional[Callable[[int, int, str], None]],
         stage_label: str,
+        dist_map: Optional[np.ndarray] = None,
     ) -> int:
         """Process a list of connected components in greedily clustered 512x512 patches."""
         h, w = canvas.shape[:2]
@@ -569,10 +570,21 @@ class BackscatterHealer:
 
             ch, cw = crop_img.shape[:2]
             if lama is not None:
-                # Expand LaMa's internal input hole slightly (without expanding commit_local!)
-                # so faint residual bokeh glow rims right outside the mask boundary cannot trick
-                # LaMa's Fourier convolutions into extrapolating a bright white sun in the center.
-                lama_hole_mask = cv2.dilate(crop_all_mask.astype(np.uint8), _K_LAMA_HOLE) > 0
+                # Density-aware LaMa hole expansion:
+                # - In dense speck crops (>18% coverage), never dilate the hole or thin gaps collapse.
+                # - Otherwise dilate the outer boundary of the batch's thick bokeh components
+                #   (commit_local) so faint residual glow rims right outside the orb cannot trick
+                #   LaMa's Fourier convolutions into extrapolating a bright white center, while
+                #   never expanding thin neighboring masks or protected subjects.
+                crop_cov = float(np.mean(crop_all_mask))
+                if crop_cov > 0.18:
+                    lama_hole_mask = crop_all_mask
+                else:
+                    lama_hole_mask = crop_all_mask | (
+                        cv2.dilate(commit_local.astype(np.uint8), _K_LAMA_HOLE) > 0
+                    )
+                if crop_prot is not None:
+                    lama_hole_mask = lama_hole_mask & (~crop_prot)
 
                 if batch["large"]:
                     img_512 = cv2.resize(crop_img, (self.TILE, self.TILE), interpolation=cv2.INTER_AREA)
@@ -695,11 +707,15 @@ class BackscatterHealer:
 
         lama_patches = 0
         telea_patches = 0
+        dist_map: Optional[np.ndarray] = None
+        if req_method in ("hybrid", "lama"):
+            dist_map = cv2.distanceTransform(remaining.astype(np.uint8), cv2.DIST_L2, 5)
 
         if req_method == "hybrid":
             res_scale = float(np.clip(max(h, w) / 2400.0, 1.0, 2.2))
             eff_px = int(round(max(12, int(cfg.hybrid_lama_min_px)) * res_scale))
             eff_area = int(round(420 * res_scale * res_scale))
+            eff_r = max(8.5, eff_px * 0.36)
             med_px = int(eff_px * 1.65)
             med_area = int(eff_area * 2.4)
 
@@ -718,7 +734,17 @@ class BackscatterHealer:
                 ):
                     small_comps.append(c)
                 else:
-                    big_comps.append(c)
+                    # Thin/porous dense-speck webs (large bbox, small inscribed radius) heal cleanly
+                    # with full-resolution local Telea instead of being squished to 512x512 LaMa.
+                    y0, y1, x0, x1 = c["y"], c["y2"], c["x"], c["x2"]
+                    cid = c["id"]
+                    assert dist_map is not None
+                    comp_d = dist_map[y0:y1, x0:x1][cc_labels[y0:y1, x0:x1] == cid]
+                    max_r = float(comp_d.max()) if comp_d.size else 0.0
+                    if max_r <= eff_r:
+                        small_comps.append(c)
+                    else:
+                        big_comps.append(c)
 
             # 1. Heal all small specks instantaneously with tight-crop Telea + grain matching
             if small_comps:
@@ -756,6 +782,7 @@ class BackscatterHealer:
                     cancel_event=cancel_event,
                     progress_cb=progress_cb,
                     stage_label="LaMa AI healing large bokeh",
+                    dist_map=dist_map,
                 )
             method_used = "hybrid"
         elif req_method == "lama":
@@ -776,6 +803,7 @@ class BackscatterHealer:
                 cancel_event=cancel_event,
                 progress_cb=progress_cb,
                 stage_label="LaMa AI healing",
+                dist_map=dist_map,
             )
             method_used = "lama"
         else:

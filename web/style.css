@@ -140,6 +140,83 @@ body {
   color: var(--text);
 }
 
+.top-action-btn {
+  height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.top-action-btn .ico {
+  width: 14px;
+  height: 14px;
+  opacity: 0.85;
+  flex-shrink: 0;
+}
+
+.top-action-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.top-action-btn:hover .ico {
+  opacity: 1;
+}
+
+.top-action-accent {
+  background: var(--accent-soft);
+  border-color: rgba(79, 179, 255, 0.30);
+  color: var(--accent-text);
+}
+
+.top-action-accent .ico {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.top-action-accent:hover {
+  background: rgba(79, 179, 255, 0.22);
+  border-color: var(--accent-border);
+  color: #bfe4ff;
+}
+
+.top-version-btn {
+  height: 24px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.top-version-btn:hover {
+  background: var(--hover-bg);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
 .top-sep {
   width: 1px;
   height: 18px;
@@ -368,6 +445,15 @@ body {
   }
 }
 
+@media (max-width: 980px) {
+  .top-action-btn:not(.top-action-accent) .top-action-label {
+    display: none;
+  }
+  .top-action-btn:not(.top-action-accent) {
+    padding: 0 7px;
+  }
+}
+
 .seg-group {
   display: inline-flex;
   align-items: center;
@@ -499,7 +585,7 @@ body {
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -794,6 +880,44 @@ body {
   border-radius: 4px;
   background: #111111;
   cursor: crosshair;
+}
+
+/* Scene Presets Row (Mask Controls) */
+.preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  margin-bottom: 2px;
+}
+
+.preset-btn {
+  font-size: 11px;
+  padding: 4px 4px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
+}
+
+.preset-btn:hover {
+  background: var(--hover-bg);
+  color: var(--text-bright);
+}
+
+.preset-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--text-bright);
+  font-weight: 500;
 }
 
 /* Mask Overlay Color Swatch Row */

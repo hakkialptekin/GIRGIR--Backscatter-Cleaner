@@ -1854,3 +1854,179 @@ def test_restore_and_touchup_brush_hardness_falloff():
     assert r2.status_code == 200
 
 
+def test_turtle_scene_dense_silt_preserves_secondary_dark_diver():
+    """Regression test for the Turtle Test (dense silt + secondary dark diver + bright tank + waves)."""
+    h, w = 480, 640
+    rng = np.random.default_rng(77)
+
+    # Teal underwater gradient + sandy bottom
+    yy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    xx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    r = 0.04 + 0.05 * (1.0 - yy) + 0.0 * xx
+    g = 0.24 + 0.14 * (1.0 - yy) + 0.0 * xx
+    b = 0.30 + 0.12 * (1.0 - yy) + 0.0 * xx
+    clean = np.stack([r, g, b], axis=-1).astype(np.float32)
+    clean[310:, :, :] = np.array([0.62, 0.60, 0.52], dtype=np.float32)
+    clean[310:, :, :] += rng.normal(0.0, 0.02, size=(h - 310, w, 3)).astype(np.float32)
+    clean = np.clip(clean, 0.0, 1.0)
+
+    # Top water-surface bright horizontal wave bands (y < 25)
+    for wx0, wx1, wy in ((60, 200, 8), (280, 440, 10), (490, 610, 6)):
+        cv2.ellipse(clean, ((wx0 + wx1) // 2, wy), ((wx1 - wx0) // 2, 7), 0, 0, 360, (0.42, 0.62, 0.66), -1)
+
+    # Prominent bright foreground subject (turtle stand-in at bottom-center-left)
+    cv2.ellipse(clean, (260, 300), (75, 42), 0, 0, 360, (0.76, 0.72, 0.50), -1)
+
+    # Secondary dark scuba diver silhouette in mid-water + attached bright white tank cylinder
+    diver_body_mask = np.zeros((h, w), dtype=bool)
+    body_u8 = np.zeros((h, w), dtype=np.uint8)
+    cv2.ellipse(body_u8, (445, 165), (56, 26), -10, 0, 360, 255, -1)
+    cv2.circle(body_u8, (498, 148), 16, 255, -1)
+    diver_body_mask = body_u8 > 0
+    clean[diver_body_mask] = np.array([0.03, 0.06, 0.08], dtype=np.float32)
+
+    tank_u8 = np.zeros((h, w), dtype=np.uint8)
+    cv2.ellipse(tank_u8, (392, 152), (11, 22), -15, 0, 360, 255, -1)
+    tank_mask = tank_u8 > 0
+    clean[tank_mask] = np.array([0.52, 0.60, 0.62], dtype=np.float32)
+
+    # Inject dense fine pinpoint silt across water and in front of the diver
+    dirty = clean.copy()
+    for _ in range(1400):
+        px = int(rng.integers(4, w - 4))
+        py = int(rng.integers(32, 290))
+        rad = int(rng.choice([1, 1, 1, 2]))
+        inten = float(rng.uniform(0.06, 0.18))
+        cv2.circle(dirty, (px, py), rad, (inten, inten, inten), -1)
+    # Two clear silt specks for eyedropper sampling (away from diver & waves)
+    s1_x, s1_y = 90, 220
+    s2_x, s2_y = 220, 120
+    cv2.circle(dirty, (s1_x, s1_y), 2, (0.30, 0.46, 0.49), -1)
+    cv2.circle(dirty, (s2_x, s2_y), 1, (0.20, 0.38, 0.42), -1)
+    dirty = np.clip(dirty, 0.0, 1.0)
+
+    # 1. Auto detector + mask: tank & top waves suppressed, coverage bounded
+    det_res = ClassicalBackscatterDetector().detect(dirty)
+    auto_mask, auto_stats = build_mask(det_res.prob_map, det_res.bg_luma, MaskParams(sensitivity=0.55, halo_px=3))
+    tank_cov = float(np.mean(auto_mask[tank_mask] > 127))
+    wave_cov = float(np.mean(auto_mask[:25, :] > 127))
+    assert tank_cov < 0.25, f"Diver tank over-masked by Auto mode: {tank_cov:.2f}"
+    assert wave_cov < 0.20, f"Surface waves over-masked by Auto mode: {wave_cov:.2f}"
+    assert auto_stats.coverage_pct < 18.0, f"Auto mask bloated: {auto_stats.coverage_pct:.2f}%"
+
+    # 2. Eyedropper mode: sampling two faint silt specks must NOT flood into a solid wall
+    s1 = extract_spot_sample(dirty, s1_x / (w - 1), s1_y / (h - 1), "s1", local_sigma_map=det_res.local_sigma)
+    s2 = extract_spot_sample(dirty, s2_x / (w - 1), s2_y / (h - 1), "s2", local_sigma_map=det_res.local_sigma)
+    eye_mask, eye_stats = match_similar_spots(
+        dirty, [s1, s2], tolerance=0.45, halo_px=3, roundness=0.25, local_sigma_work=det_res.local_sigma
+    )
+    diver_eye_cov = float(np.mean(eye_mask[diver_body_mask] > 127)) * 100.0
+    max_inscribed_r = float(cv2.distanceTransform((eye_mask > 127).astype(np.uint8), cv2.DIST_L2, 5).max())
+    assert eye_stats.coverage_pct < 22.0, f"Eyedropper flooded scene: {eye_stats.coverage_pct:.2f}%"
+    assert diver_eye_cov < 35.0, f"Eyedropper over-covered diver: {diver_eye_cov:.2f}%"
+    assert max_inscribed_r < 12.0, f"Eyedropper merged specks into thick blob: r={max_inscribed_r:.1f}"
+
+    # 3. Hybrid healer: thin dense-speck web routes to Telea (NOT LaMa) and preserves diver silhouette
+    web_mask = np.zeros((h, w), dtype=np.uint8)
+    for y_row in range(80, 210, 12):
+        cv2.line(web_mask, (100, y_row), (240, y_row), 255, thickness=3)
+    for x_col in range(100, 241, 24):
+        cv2.line(web_mask, (x_col, 80), (x_col, 200), 255, thickness=3)
+
+    healer = BackscatterHealer()
+    _, web_stats = healer.heal(
+        dirty,
+        web_mask,
+        params=HealParams(method="hybrid" if is_lama_available() else "telea"),
+        local_sigma=det_res.local_sigma,
+    )
+    assert web_stats.telea_patches >= 1
+    assert web_stats.lama_patches == 0, "Thin large-bbox speck web must route to Telea, not LaMa"
+
+    healed_diver, _ = healer.heal(
+        dirty,
+        eye_mask,
+        params=HealParams(method="hybrid" if is_lama_available() else "telea"),
+        local_sigma=det_res.local_sigma,
+    )
+    clean_diver_px = diver_body_mask & (eye_mask == 0)
+    diver_mae = float(np.mean(np.abs(healed_diver[clean_diver_px] - dirty[clean_diver_px])))
+    assert diver_mae < 0.04, f"Diver silhouette damaged by healing: mae={diver_mae:.4f}"
+
+
+def test_subject_protector_multi_subject_catches_secondary_object():
+    """Verify guarded 2-pass SubjectProtector catches a secondary subject without flooding water."""
+    from backscatter_cleaner.subject_protect import SubjectProtector
+
+    sp = SubjectProtector()
+    h, w = 320, 448
+    water = np.full((h, w, 3), [0.05, 0.24, 0.30], dtype=np.float32)
+
+    # Single-subject baseline must NOT hallucinate secondary regions
+    single = water.copy()
+    cv2.ellipse(single, (140, 235), (65, 38), 0, 0, 360, (0.90, 0.78, 0.52), -1)
+    single_mask, single_cov = sp.predict_mask(single, threshold=0.5, dilate_px=2)
+    assert single_mask[90, 330] == 0
+    assert single_cov < 25.0
+
+    # Two-subject scene: bright foreground object (bottom-left) + darker secondary object (upper-right)
+    two_subj = single.copy()
+    cv2.ellipse(two_subj, (330, 105), (48, 28), -8, 0, 360, (0.04, 0.07, 0.09), -1)
+    cv2.ellipse(two_subj, (282, 92), (10, 18), -12, 0, 360, (0.58, 0.65, 0.68), -1)
+    two_mask, two_cov = sp.predict_mask(two_subj, threshold=0.5, dilate_px=2)
+
+    prim_cov = float(np.mean(two_mask[215:255, 110:170] > 127))
+    sec_cov = float(np.mean(two_mask[88:124, 305:355] > 127))
+    water_cov = float(np.mean(two_mask[20:140, 20:180] > 127))
+    assert prim_cov > 0.50, f"Primary subject missed: {prim_cov:.2f}"
+    assert sec_cov > 0.40, f"Secondary subject missed: {sec_cov:.2f}"
+    assert water_cov < 0.05, f"Open water falsely protected: {water_cov:.2f}"
+    assert two_cov < 35.0
+
+
+def test_commit_second_pass_preserves_original_and_redetects():
+    """Verify 2nd-pass iterative clean re-detects on cleaned output while preserving original."""
+    _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("pass_test.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Cannot commit 2nd pass before initial heal
+    assert client.post(f"/api/session/{sid}/commit-pass?detector=classical").status_code == 400
+
+    orig_bytes = client.get(f"/api/session/{sid}/original").content
+    assert client.post(
+        f"/api/session/{sid}/heal",
+        json={"sensitivity": 0.55, "halo_px": 3, "method": "telea"},
+    ).status_code == 200
+
+    r_pass = client.post(f"/api/session/{sid}/commit-pass?detector=classical")
+    assert r_pass.status_code == 200
+    body = r_pass.json()
+    assert body["pass_count"] == 2
+    assert "/working" in body["working_url"]
+
+    # Original image must remain byte-for-byte identical, working returns JPEG, cleaned is cleared
+    assert client.get(f"/api/session/{sid}/original").content == orig_bytes
+    r_work = client.get(f"/api/session/{sid}/working")
+    assert r_work.status_code == 200
+    assert r_work.headers["content-type"] == "image/jpeg"
+    assert client.get(f"/api/session/{sid}/cleaned").status_code == 404
+
+    # 2nd heal succeeds cleanly on top of Pass 1
+    r_heal2 = client.post(
+        f"/api/session/{sid}/heal",
+        json={"sensitivity": 0.65, "halo_px": 2, "method": "telea"},
+    )
+    assert r_heal2.status_code == 200
+
+
+
+

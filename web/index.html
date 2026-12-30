@@ -39,17 +39,20 @@
     </div>
 
     <div class="top-actions">
-      <button id="btn-open-external" class="icon-action-btn" type="button" data-i18n-title="btn_support_dev_tip" aria-label="Support Development">
-        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.2-5.2-6.8A3 3 0 0 1 8 4.9a3 3 0 0 1 5.2 1.9c0 3.6-5.2 6.8-5.2 6.8Z"/></svg>
+      <button id="btn-open-external" class="top-action-btn top-action-accent" type="button" data-i18n-title="btn_support_dev_tip" aria-label="Share Photos">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.6s-5.2-3.2-5.2-6.8A3 3 0 0 1 8 4.9a3 3 0 0 1 5.2 1.9c0 3.6-5.2 6.8-5.2 6.8Z"/></svg>
+        <span class="top-action-label" data-i18n="top_share_photos">Fotoğraf Paylaş</span>
       </button>
-      <button id="btn-open-feedback" class="icon-action-btn" type="button" data-i18n-title="btn_feedback_tip" aria-label="Feedback">
-        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6l-3.5 3V3.5Z"/></svg>
+      <button id="btn-open-feedback" class="top-action-btn" type="button" data-i18n-title="btn_feedback_tip" aria-label="Feedback">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6l-3.5 3V3.5Z"/></svg>
+        <span class="top-action-label" data-i18n="btn_feedback">Geri Bildirim</span>
       </button>
-      <button id="btn-open-help" class="icon-action-btn" type="button" data-i18n-title="btn_help_tip" aria-label="Help">
-        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.7c0 1.2-1.8 1.5-1.8 2.6"/><path d="M8 11.7h.01"/></svg>
+      <button id="btn-open-help" class="top-action-btn" type="button" data-i18n-title="btn_help_tip" aria-label="Help">
+        <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.7c0 1.2-1.8 1.5-1.8 2.6"/><path d="M8 11.7h.01"/></svg>
+        <span class="top-action-label" data-i18n="btn_help">Yardım</span>
       </button>
-      <button id="btn-open-about" class="icon-action-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
-        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>
+      <button id="btn-open-about" class="top-version-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
+        <span id="top-version-label">v0.5.2</span>
       </button>
       <div class="top-sep"></div>
       <div class="seg-group lang-switch" role="group" aria-label="Language">
@@ -297,6 +300,12 @@
             <button id="btn-reset-params" class="link-btn" type="button" data-i18n="btn_reset">Sıfırla</button>
           </summary>
           <div class="lr-sec-body">
+            <div class="preset-row" role="group" aria-label="Scene Presets">
+              <button id="preset-silt" class="preset-btn" type="button" data-preset="silt" data-i18n="preset_silt" data-i18n-title="preset_silt_tip">İnce Silt</button>
+              <button id="preset-balanced" class="preset-btn active" type="button" data-preset="balanced" data-i18n="preset_balanced" data-i18n-title="preset_balanced_tip">Dengeli</button>
+              <button id="preset-bokeh" class="preset-btn" type="button" data-preset="bokeh" data-i18n="preset_bokeh" data-i18n-title="preset_bokeh_tip">Büyük Bokeh</button>
+            </div>
+
             <div class="slider-row">
               <div class="slider-top">
                 <label for="sensitivity" data-i18n="lbl_sensitivity">Hassasiyet</label>
@@ -434,9 +443,12 @@
       <!-- Workflow-Aware Sticky Bottom Action Dock -->
       <div class="sidebar-dock">
         <div id="coverage-warning" class="warn-box hidden"></div>
+        <div id="post-pass-row" class="dock-row hidden">
+          <button id="btn-revert" class="btn btn-subtle" style="flex:1" data-i18n="btn_revert" data-i18n-title="btn_revert_tip">Maskeye Dön</button>
+          <button id="btn-second-pass" class="btn btn-subtle" style="flex:1" type="button" data-i18n="btn_second_pass" data-i18n-title="btn_second_pass_tip">2. Tur Temizle</button>
+        </div>
         <div class="dock-row">
           <button id="btn-heal" class="btn btn-primary" style="flex:1" disabled data-i18n="btn_heal">Temizle</button>
-          <button id="btn-revert" class="btn btn-subtle hidden" data-i18n="btn_revert" data-i18n-title="btn_revert_tip">Maskeye Dön</button>
           <select id="export-fmt" class="lr-select dock-fmt-select hidden" aria-label="Export format">
             <option value="original" data-i18n="opt_fmt_orig">Orijinal Format</option>
             <option value="tiff16" data-i18n="opt_fmt_tiff16">16-bit TIFF</option>
@@ -1107,7 +1119,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.5.1</span>
+              <span id="about-version-pill" class="version-pill">v0.5.2</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -1144,7 +1156,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.5.1</span>
+            <span id="about-version" class="about-meta-val">v0.5.2</span>
           </div>
           <div class="about-meta-item about-meta-span">
             <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>

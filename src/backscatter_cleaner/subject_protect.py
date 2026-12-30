@@ -118,10 +118,16 @@ class SubjectProtector:
             sess, provider, run_lock = _SUBJECT_ENGINE_CACHE[key]
             return sess, provider, run_lock, key
 
-    def predict_prob(self, rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarray:
-        """Predict per-pixel foreground subject probability in [0, 1]."""
-        h, w = rgb_f32.shape[:2]
-        sess, provider, run_lock, key = self._get_session_entry()
+    def _run_u2netp_raw(
+        self,
+        sess: object,
+        provider: str,
+        run_lock: threading.Lock,
+        key: Path,
+        rgb_f32: np.ndarray,
+        wb_stretch: bool = True,
+    ) -> np.ndarray:
+        """Run one u2netp pass and return unnormalized sigmoid probabilities (320, 320)."""
         inp = _preprocess_u2netp(rgb_f32, wb_stretch=wb_stretch)
         with run_lock:
             in_name = sess.get_inputs()[0].name
@@ -137,12 +143,68 @@ class SubjectProtector:
                 in_name = cpu_sess.get_inputs()[0].name
                 out_name = cpu_sess.get_outputs()[0].name
                 pred = cpu_sess.run([out_name], {in_name: inp})[0][0, 0]
-        prob_small = np.clip(pred.astype(np.float32), 0.0, 1.0)
+        return np.clip(pred.astype(np.float32), 0.0, 1.0)
+
+    def predict_prob(
+        self,
+        rgb_f32: np.ndarray,
+        wb_stretch: bool = True,
+        multi_subject: bool = True,
+    ) -> np.ndarray:
+        """Predict per-pixel foreground subject probability in [0, 1]."""
+        h, w = rgb_f32.shape[:2]
+        sess, provider, run_lock, key = self._get_session_entry()
+        p1_raw = self._run_u2netp_raw(sess, provider, run_lock, key, rgb_f32, wb_stretch=wb_stretch)
         # Empty-water guard: u2netp outputs sigmoid probs in [0,1]; only rescale
         # upward when a genuine salient subject peak (> 0.35) is present.
-        rmax = float(np.max(prob_small))
-        if rmax > 0.35:
-            prob_small = np.clip(prob_small / rmax, 0.0, 1.0)
+        rmax1 = float(np.max(p1_raw))
+        prob_small = np.clip(p1_raw / rmax1, 0.0, 1.0) if rmax1 > 0.35 else p1_raw
+
+        # Guarded secondary-subject pass: when a clear compact foreground subject dominates
+        # u2netp (e.g. a foreground turtle), seamlessly inpaint it out on a 320x320 copy and
+        # re-run so secondary subjects (e.g. a background scuba diver) are also protected.
+        if multi_subject:
+            prim_bin = (prob_small >= 0.40).astype(np.uint8)
+            prim_cov = float(np.mean(prim_bin))
+            if rmax1 > 0.50 and 0.008 <= prim_cov <= 0.45:
+                small_rgb = cv2.resize(
+                    np.clip(rgb_f32, 0.0, 1.0),
+                    (_INPUT_SIZE, _INPUT_SIZE),
+                    interpolation=cv2.INTER_AREA,
+                )
+                small_u8 = np.clip(np.round(small_rgb * 255.0), 0, 255).astype(np.uint8)
+                dil_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
+                prim_dil = cv2.dilate(prim_bin, dil_k)
+                inpainted_bgr = cv2.inpaint(
+                    cv2.cvtColor(small_u8, cv2.COLOR_RGB2BGR),
+                    prim_dil * 255,
+                    7,
+                    cv2.INPAINT_TELEA,
+                )
+                work2_f32 = cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+                # Re-fetch cached entry in case pass 1 fell back to CPU
+                sess, provider, run_lock, key = self._get_session_entry()
+                p2_raw = self._run_u2netp_raw(
+                    sess, provider, run_lock, key, work2_f32, wb_stretch=wb_stretch
+                )
+                rmax2 = float(np.max(p2_raw))
+                if rmax2 > 0.60:
+                    p2 = np.clip(p2_raw / rmax2, 0.0, 1.0)
+                    p2[prim_dil > 0] = 0.0
+                    p2_bin = (p2 >= 0.45).astype(np.uint8)
+                    n_cc, lbls, st, _ = cv2.connectedComponentsWithStats(p2_bin, connectivity=8)
+                    if n_cc > 1:
+                        total_320 = float(_INPUT_SIZE * _INPUT_SIZE)
+                        keep_lut = np.zeros(n_cc, dtype=np.uint8)
+                        for cid in range(1, n_cc):
+                            a = int(st[cid, cv2.CC_STAT_AREA])
+                            if 0.012 * total_320 <= a <= 0.35 * total_320:
+                                keep_lut[cid] = 1
+                        if np.any(keep_lut):
+                            keep_p2 = keep_lut[lbls].astype(np.float32)
+                            keep_soft = cv2.GaussianBlur(keep_p2, (5, 5), 1.0)
+                            prob_small = np.maximum(prob_small, p2 * keep_soft)
+
         prob = cv2.resize(prob_small, (w, h), interpolation=cv2.INTER_LINEAR)
         return np.clip(prob.astype(np.float32), 0.0, 1.0)
 

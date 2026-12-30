@@ -12,7 +12,7 @@ ICNS_PATH = ROOT / "packaging" / "girgir.icns"
 
 _init_text = (SRC / "backscatter_cleaner" / "__init__.py").read_text(encoding="utf-8")
 _ver_match = re.search(r'__version__\s*=\s*"([^"]+)"', _init_text)
-APP_VERSION = _ver_match.group(1) if _ver_match else "0.5.1"
+APP_VERSION = _ver_match.group(1) if _ver_match else "0.5.2"
 
 hiddenimports = (
     collect_submodules("backscatter_cleaner")

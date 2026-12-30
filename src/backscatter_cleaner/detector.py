@@ -124,6 +124,9 @@ def _scale_background_and_gain(
         bg_clean = np.where(den > 0.20, num / np.maximum(den, 1e-4), bg_small)
         blend = np.clip((density_s - 0.10) / 0.18, 0.0, 1.0)
         bg_small = bg_small * (1.0 - blend) + np.minimum(bg_small, bg_clean) * blend
+        neg_dev_clean = np.maximum(0.0, bg_small - work)
+        sig_clean = cv2.GaussianBlur(neg_dev_clean, (0, 0), sigmaX=max(1.5, k * 0.55)) * 2.5
+        local_sigma_small = local_sigma_small * (1.0 - blend) + np.minimum(local_sigma_small, sig_clean) * blend
 
     # Macroscopic silhouette edges in the clean background (e.g. wreck outline)
     gx = cv2.Sobel(bg_small, cv2.CV_32F, 1, 0, ksize=3)
@@ -199,7 +202,7 @@ class ClassicalBackscatterDetector(BaseDetector):
         )
         bg1 = _resize_if_needed(bg1_s, w, h)
         gain1 = _resize_if_needed(gain1_s, w, h)
-        snr = np.maximum(0.0, luma_clean - bg1) * gain1
+        snr1 = np.maximum(0.0, luma_clean - bg1) * gain1
         del bg1, gain1, gain1_s
 
         # Scale 2: Medium marine snow
@@ -210,11 +213,11 @@ class ClassicalBackscatterDetector(BaseDetector):
         bg2 = _resize_if_needed(bg2_s, w, h)
         gain2 = _resize_if_needed(gain2_s, w, h)
         snr2 = np.maximum(0.0, luma_clean - bg2) * gain2
-        np.maximum(snr, snr2, out=snr)
-        del snr2, gain2, gain2_s
+        del gain2, gain2_s
 
+        # Scale 3: Large soft out-of-focus bokeh orbs
+        snr3: np.ndarray | None = None
         if self.include_large_bokeh:
-            # Scale 3: Large soft out-of-focus bokeh orbs
             ds3 = max(4, int(round(max_dim / 460.0)))
             bg3_s, gain3_s, _, _ = _scale_background_and_gain(
                 luma_clean, ksize=15, downsample=ds3, c0=0.026, c1=0.26, c2=6.0, c3=5.0, weight=0.86
@@ -222,8 +225,56 @@ class ClassicalBackscatterDetector(BaseDetector):
             bg3 = _resize_if_needed(bg3_s, w, h)
             gain3 = _resize_if_needed(gain3_s, w, h)
             snr3 = np.maximum(0.0, luma_clean - bg3) * gain3
+            del bg3, gain3, bg3_s, gain3_s
+
+        # Wide dark-subject silhouette adjacency suppression:
+        # Protects bright gear/markings (e.g. white scuba tanks, camera domes) attached to
+        # dark foreground/background subjects while keeping Scale 1 fine silt detectable.
+        if max_dim > 96:
+            scale_96 = 96.0 / float(max_dim)
+            w96 = max(24, int(round(w * scale_96)))
+            h96 = max(24, int(round(h * scale_96)))
+            work_96 = cv2.resize(luma_clean, (w96, h96), interpolation=cv2.INTER_AREA)
+        else:
+            work_96 = luma_clean
+        bg_96 = _shadow_lifted_median(work_96, ksize=25, smooth_sigma=2.0)
+
+        if max_dim > 320:
+            scale_320 = 320.0 / float(max_dim)
+            w320 = max(24, int(round(w * scale_320)))
+            h320 = max(24, int(round(h * scale_320)))
+            work_320 = cv2.resize(luma_clean, (w320, h320), interpolation=cv2.INTER_AREA)
+        else:
+            work_320 = luma_clean
+            h320, w320 = h, w
+        bg_wide_320 = _resize_if_needed(bg_96, w320, h320)
+
+        dark_subject_w: np.ndarray | None = None
+        below = ((bg_wide_320 - work_320) > np.maximum(0.045, 0.18 * bg_wide_320)).astype(np.uint8)
+        n_dk, lbl_dk, st_dk, _ = cv2.connectedComponentsWithStats(below, connectivity=8)
+        if n_dk > 1:
+            total_area_320 = float(h320 * w320)
+            keep_dk = np.zeros(n_dk, dtype=np.uint8)
+            for cid in range(1, n_dk):
+                if int(st_dk[cid, cv2.CC_STAT_AREA]) > 0.008 * total_area_320:
+                    keep_dk[cid] = 1
+            if np.any(keep_dk):
+                dk_m = keep_dk[lbl_dk].astype(np.float32)
+                dk_r = max(5, int(round(max(h320, w320) * 0.048)))
+                k_dk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dk_r + 1, 2 * dk_r + 1))
+                dk_m = cv2.dilate(dk_m, k_dk)
+                dk_m = cv2.GaussianBlur(dk_m, (0, 0), sigmaX=2.5)
+                dark_subject_w = _resize_if_needed(dk_m, w, h).astype(np.float32)
+                snr2 *= 1.0 - 0.78 * dark_subject_w
+                if snr3 is not None:
+                    snr3 *= 1.0 - 0.88 * dark_subject_w
+
+        snr = snr1
+        np.maximum(snr, snr2, out=snr)
+        del snr2
+        if snr3 is not None:
             np.maximum(snr, snr3, out=snr)
-            del snr3, bg3, gain3, bg3_s, gain3_s
+            del snr3
 
         # Red-channel underwater residual SNR fusion (backscatter boosts red strongly in blue water)
         red_clean = cv2.GaussianBlur(cv2.extractChannel(rgb_f32, 0), (0, 0), sigmaX=pre_sigma)
@@ -241,6 +292,9 @@ class ClassicalBackscatterDetector(BaseDetector):
         bg_r2 = _resize_if_needed(bg_r2_s, w, h)
         gain_r2 = _resize_if_needed(gain_r2_s, w, h)
         snr_r2 = np.maximum(0.0, red_clean - bg_r2) * gain_r2
+        if dark_subject_w is not None:
+            snr_r2 *= 1.0 - 0.82 * dark_subject_w
+            del dark_subject_w
         np.maximum(snr_red, snr_r2, out=snr_red)
         del snr_r2, bg_r2, gain_r2, gain_r2_s, red_clean
 
@@ -347,9 +401,21 @@ class ClassicalBackscatterDetector(BaseDetector):
                 area = int(stats_m[cid, cv2.CC_STAT_AREA])
                 touches_border = (x == 0) or (y == 0) or (x + bw >= mw) or (y + bh >= mh)
                 bbox_fill = area / max(1, bw * bh)
+                elongated_border = (
+                    touches_border
+                    and (area > 0.0004 * total_area_m)
+                    and (max(bw, bh) / max(1, min(bw, bh)) >= 1.8)
+                )
+                near_top_wave = (
+                    (y <= max(4, int(mh * 0.06)))
+                    and (area > 0.0005 * total_area_m)
+                    and (bw / max(1, bh) >= 1.8)
+                )
                 if (
                     area > 0.012 * total_area_m
-                    or (touches_border and area > 0.0035 * total_area_m)
+                    or (touches_border and area > 0.0018 * total_area_m)
+                    or elongated_border
+                    or near_top_wave
                     or (area > 0.0018 * total_area_m and bbox_fill < 0.25)
                 ):
                     keep_lut[cid] = 1

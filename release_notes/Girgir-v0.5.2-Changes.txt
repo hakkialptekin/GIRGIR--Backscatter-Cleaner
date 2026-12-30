@@ -1,0 +1,27 @@
+Girgir v0.5.2 - 2026-12-30
+===========================
+
+Note for v0.4.x / v0.5.x Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- 1-Click Scene Presets (Mask Controls): Fine Silt / Ince Silt (1 px halo), Balanced / Dengeli (default), and Large Bokeh / Buyuk Bokeh (4 px halo).
+- 2nd-Pass Iterative Cleaning ("2nd Pass" / "2. Tur Temizle"): Re-scans the healed image for leftover faint specks while preserving your green Protect mask and keeping the true original intact for Split Compare, Restore Brush, and sharing.
+- Multi-Subject AI Auto-Protect: Auto-Protect (S) now runs a guarded 2nd U2-Net pass to catch secondary subjects (e.g. a background scuba diver behind a foreground turtle) without hallucinating on empty water.
+
+Changed:
+- Top-Bar Redesign: Clearly labeled Fotoğraf Paylaş / Share Photos, Geri Bildirim / Feedback, Yardım / Help actions and a clickable v0.5.2 version pill.
+- Updated TR/EN Auto-Protect tooltips, Help guide, and status messages to reflect multi-subject detection.
+
+Fixed (Turtle Test — Dense Silt & Background Diver):
+- Eyedropper no longer floods dense fine silt into a solid red mask (added local-noise SNR floor, tighter color/background bounds, and 3-tier size-stratified halo/skirt expansion).
+- Hybrid Healer now routes thin/porous dense-speck webs to full-resolution local Telea instead of squishing to 512x512 LaMa, and skips LaMa hole dilation on dense crops (>18%) while always honoring protect masks.
+- Auto Detector suppresses bright gear attached to large dark subjects (e.g. scuba tank & camera rig), suppresses top-border surface waves, and recomputes local_sigma after dense-snow recovery.
+- Tightened adaptive hysteresis skirt in Mask Controls to prevent pinpoint speck bloat.
+
+macOS Apple Silicon (BETA / Unsigned) Install Note:
+This macOS release is currently in BETA and is not notarized with an Apple Developer ID yet.
+After dragging Girgir.app into Applications, if Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once in Terminal:
+  xattr -cr /Applications/Girgir.app
+(Or allow it in System Settings -> Privacy & Security -> Open Anyway.)
+1-click in-app self-update is Windows-only for now; macOS opens the Releases page for the latest .dmg.
