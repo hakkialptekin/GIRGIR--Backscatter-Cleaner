@@ -2,6 +2,16 @@
 
 [Türkçe](#türkçe) | [English](#english)
 
+<p align="center">
+  <img src="docs/demo_wipe.gif" alt="Gırgır Before / After Backscatter Cleaning Demo" width="480" />
+</p>
+
+| Öncesi / Before | Sonrası / After (Gırgır) |
+| :---: | :---: |
+| <a href="docs/demo_before.jpg"><img src="docs/demo_before.jpg" alt="Before Gırgır" width="420" /></a> | <a href="docs/demo_after.jpg"><img src="docs/demo_after.jpg" alt="After Gırgır" width="420" /></a> |
+
+<p align="center"><sub>Fotoğraf / Photo: © Hakkı Alp Tekin — Gırgır ile temizlendi / Cleaned with Gırgır</sub></p>
+
 ---
 
 ## Türkçe

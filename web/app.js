@@ -4290,6 +4290,166 @@
   window.addEventListener("pagehide", sendClientGoodbye);
   window.addEventListener("beforeunload", sendClientGoodbye);
 
+  // ---------- First-Open Welcome Wipe Animation & Dropzone Preview ----------
+  let _dismissSplashFn = null;
+  let _dropBaRaf = null;
+  let _dropBaHover = false;
+
+  function dismissWelcomeSplash() {
+    if (typeof _dismissSplashFn === "function") {
+      const fn = _dismissSplashFn;
+      _dismissSplashFn = null;
+      fn();
+    }
+  }
+
+  function runWelcomeSplash() {
+    const splash = $("welcome-splash");
+    const stage = $("welcome-splash-stage");
+    if (!splash || !stage) return Promise.resolve();
+    if (localStorage.getItem("girgir_welcome_anim_seen")) return Promise.resolve();
+    localStorage.setItem("girgir_welcome_anim_seen", "1");
+
+    const reduceMotion =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduceMotion) return Promise.resolve();
+
+    stage.style.setProperty("--wipe", "100%");
+    splash.classList.remove("hidden", "is-exiting");
+
+    return new Promise((resolve) => {
+      let done = false;
+      let rafId = null;
+      let holdTimer = null;
+      let exitTimer = null;
+
+      const onKey = (e) => {
+        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          finish(true);
+        }
+      };
+
+      const finish = (immediate = false) => {
+        if (done) return;
+        done = true;
+        _dismissSplashFn = null;
+        if (rafId) cancelAnimationFrame(rafId);
+        if (holdTimer) clearTimeout(holdTimer);
+        if (exitTimer) clearTimeout(exitTimer);
+        window.removeEventListener("keydown", onKey);
+        if (immediate) {
+          splash.classList.add("hidden");
+          splash.classList.remove("is-exiting");
+          resolve();
+          return;
+        }
+        splash.classList.add("is-exiting");
+        exitTimer = setTimeout(() => {
+          splash.classList.add("hidden");
+          splash.classList.remove("is-exiting");
+          resolve();
+        }, 420);
+      };
+
+      _dismissSplashFn = () => finish(true);
+      $("btn-skip-splash")?.addEventListener("click", () => finish(true), { once: true });
+      splash.addEventListener(
+        "click",
+        (e) => {
+          if (e.target === splash) finish(true);
+        },
+        { once: true }
+      );
+      window.addEventListener("keydown", onKey);
+
+      // Wait briefly for both images to decode before starting the sweep
+      const imgs = Array.from(stage.querySelectorAll("img"));
+      const imgsReady = Promise.all(
+        imgs.map((im) =>
+          im.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                im.addEventListener("load", res, { once: true });
+                im.addEventListener("error", res, { once: true });
+              })
+        )
+      );
+      const timeoutFallback = new Promise((res) => setTimeout(res, 1500));
+
+      Promise.race([imgsReady, timeoutFallback]).then(() => {
+        if (done) return;
+        holdTimer = setTimeout(() => {
+          if (done) return;
+          const dur = 1450;
+          const t0 = performance.now();
+          const step = (now) => {
+            if (done) return;
+            const u = Math.min(1, (now - t0) / dur);
+            const eased = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+            stage.style.setProperty("--wipe", `${((1 - eased) * 100).toFixed(2)}%`);
+            if (u < 1) {
+              rafId = requestAnimationFrame(step);
+            } else {
+              holdTimer = setTimeout(() => finish(false), 950);
+            }
+          };
+          rafId = requestAnimationFrame(step);
+        }, 550);
+      });
+    });
+  }
+
+  function initDropzoneBaPreview() {
+    const ba = $("drop-ba-stage");
+    const dz = $("dropzone");
+    if (!ba || !dz) return;
+    const reduceMotion =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    ba.addEventListener("pointerenter", () => {
+      _dropBaHover = true;
+    });
+    ba.addEventListener("pointerleave", () => {
+      _dropBaHover = false;
+    });
+    ba.addEventListener("pointermove", (e) => {
+      const r = ba.getBoundingClientRect();
+      if (r.width <= 0) return;
+      const pct = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+      ba.style.setProperty("--wipe", `${pct.toFixed(1)}%`);
+    });
+
+    if (reduceMotion) {
+      ba.style.setProperty("--wipe", "50%");
+      return;
+    }
+
+    const tStart = performance.now();
+    const tick = (now) => {
+      // Stop loop completely while a photo is loaded (zero idle CPU)
+      if (!dz.classList.contains("hidden") && !document.hidden) {
+        if (!_dropBaHover) {
+          const s = (now - tStart) / 1000.0;
+          const pct = 50 + 34 * Math.sin(s * 1.15);
+          ba.style.setProperty("--wipe", `${pct.toFixed(1)}%`);
+        }
+      }
+      _dropBaRaf = requestAnimationFrame(tick);
+    };
+    _dropBaRaf = requestAnimationFrame(tick);
+  }
+
+  function maybeShowStartupNotice() {
+    // Show first-launch AI training privacy & opt-out notice once;
+    // show the compact ML support notification card on every app open.
+    if (!localStorage.getItem("girgir_onboarding_seen")) {
+      openWelcomeConsentModal();
+    } else {
+      setTimeout(showMlSupportToast, 600);
+    }
+  }
+
   // Boot with Turkish default (or saved preference)
   window.I18N.applyDomTranslations();
   renderPhotoMeta();
@@ -4303,22 +4463,21 @@
   refreshStatus();
   refreshRecentFiles();
   checkForUpdates();
+  initDropzoneBaPreview();
 
   // Auto-open photo passed via command line / "Open With -> Gırgır" / Lightroom Edit In
   fetch("/api/startup-file")
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (data && data.path) {
+        dismissWelcomeSplash();
         openLocalPath(data.path, { launchedFromArg: !!data.launched_from_arg });
+        maybeShowStartupNotice();
+      } else {
+        runWelcomeSplash().then(maybeShowStartupNotice);
       }
     })
-    .catch(() => {});
-
-  // Show first-launch AI training privacy & opt-out notice once;
-  // show the compact ML support notification card on every app open.
-  if (!localStorage.getItem("girgir_onboarding_seen")) {
-    openWelcomeConsentModal();
-  } else {
-    setTimeout(showMlSupportToast, 600);
-  }
+    .catch(() => {
+      runWelcomeSplash().then(maybeShowStartupNotice);
+    });
 })();

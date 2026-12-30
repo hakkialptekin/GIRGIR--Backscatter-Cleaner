@@ -52,7 +52,7 @@
         <span class="top-action-label" data-i18n="btn_help">Yardım</span>
       </button>
       <button id="btn-open-about" class="top-version-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
-        <span id="top-version-label">v0.5.2</span>
+        <span id="top-version-label">v0.5.3</span>
       </button>
       <div class="top-sep"></div>
       <div class="seg-group lang-switch" role="group" aria-label="Language">
@@ -67,13 +67,40 @@
     <div class="editor-column">
       <!-- Neutral Matte Darkroom Viewport -->
       <section id="viewport" class="viewport">
+      <div id="welcome-splash" class="welcome-splash hidden" role="dialog" aria-label="Welcome to Gırgır">
+        <div class="welcome-splash-card">
+          <div class="welcome-splash-brand">
+            <img src="/static/favicon.png?v=2" alt="" class="brand-icon" onerror="this.style.display='none'" />
+            <span class="welcome-splash-title" data-i18n="brand_title">Gırgır</span>
+            <span class="welcome-splash-sub" data-i18n="welcome_splash_sub">Sualtı Backscatter Stüdyosu</span>
+          </div>
+          <div id="welcome-splash-stage" class="ba-stage ba-stage-splash">
+            <img src="/static/assets/welcome_before.jpg" alt="" class="ba-img ba-img-before" draggable="false" />
+            <div class="ba-after-wrap">
+              <img src="/static/assets/welcome_after.jpg" alt="" class="ba-img ba-img-after" draggable="false" />
+            </div>
+            <div class="ba-divider"><div class="ba-divider-knob"></div></div>
+            <span class="ba-pill ba-pill-before" data-i18n="split_before">ÖNCESİ</span>
+            <span class="ba-pill ba-pill-after" data-i18n="split_after">SONRASI</span>
+          </div>
+          <div class="welcome-splash-foot">
+            <span class="welcome-splash-credit" data-i18n="welcome_demo_credit">Gırgır ile temizlendi · © Hakkı Alp Tekin</span>
+            <button id="btn-skip-splash" class="link-btn" type="button" data-i18n="welcome_splash_skip">Geç</button>
+          </div>
+        </div>
+      </div>
+
       <div id="dropzone" class="dropzone">
         <div class="dropzone-card">
-          <svg class="drop-svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="6" y="10" width="36" height="28" rx="4" />
-            <circle cx="17" cy="20" r="3" />
-            <path d="m8 34 10-10 7 7 5-5 10 8" />
-          </svg>
+          <div id="drop-ba-stage" class="ba-stage ba-stage-drop" data-i18n-title="drop_ba_tip">
+            <img src="/static/assets/welcome_before.jpg" alt="" class="ba-img ba-img-before" draggable="false" />
+            <div class="ba-after-wrap">
+              <img src="/static/assets/welcome_after.jpg" alt="" class="ba-img ba-img-after" draggable="false" />
+            </div>
+            <div class="ba-divider"><div class="ba-divider-knob ba-divider-knob-sm"></div></div>
+            <span class="ba-pill ba-pill-sm ba-pill-before" data-i18n="split_before">ÖNCESİ</span>
+            <span class="ba-pill ba-pill-sm ba-pill-after" data-i18n="split_after">SONRASI</span>
+          </div>
           <h2 data-i18n="drop_title">Sualtı fotoğrafını buraya bırakın</h2>
           <p data-i18n-html="drop_desc_html"><strong>16-bit TIFF</strong>, PNG, JPEG, WebP, AVIF, BMP ve JPEG 2000 desteklenir &mdash; ICC renk profili ve EXIF korunur.</p>
           <label id="btn-open-photo-drop" class="btn btn-primary file-btn">
@@ -1119,7 +1146,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.5.2</span>
+              <span id="about-version-pill" class="version-pill">v0.5.3</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -1156,7 +1183,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.5.2</span>
+            <span id="about-version" class="about-meta-val">v0.5.3</span>
           </div>
           <div class="about-meta-item about-meta-span">
             <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>

@@ -1,0 +1,17 @@
+Girgir v0.5.3 - 2026-12-30
+===========================
+
+Note for v0.4.x / v0.5.x Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- First-Open Welcome Wipe Animation: Plays a smooth Before -> After curtain-wipe transition showcasing a real underwater backscatter cleanup (© Hakki Alp Tekin) on first launch before the onboarding notice (skippable via Skip / Gec, Esc, Enter, Space, or click; respects prefers-reduced-motion).
+- Interactive Dropzone Preview: Replaces the static placeholder icon on the start screen with a live looping Before/After preview you can hover to scrub manually (pauses automatically once a photo is loaded).
+- README Before/After Showcase: Added an animated wipe GIF and clickable 1200x1200 side-by-side JPEGs to the top of README.md.
+
+macOS Apple Silicon (BETA / Unsigned) Install Note:
+This macOS release is currently in BETA and is not notarized with an Apple Developer ID yet.
+After dragging Girgir.app into Applications, if Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once in Terminal:
+  xattr -cr /Applications/Girgir.app
+(Or allow it in System Settings -> Privacy & Security -> Open Anyway.)
+1-click in-app self-update is Windows-only for now; macOS opens the Releases page for the latest .dmg.

@@ -2,6 +2,19 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.3] - 2026-12-30
+
+### Added
+- **README Before / After Showcase (`README.md`, `docs/`):** Added an animated curtain-wipe demo (`docs/demo_wipe.gif`, `560×560`, `0.32 MB`) and clickable high-resolution side-by-side comparison (`docs/demo_before.jpg`, `docs/demo_after.jpg`, `1200×1200`) right beneath the top language switcher.
+- **First-Open Welcome Wipe Animation & Interactive Dropzone Preview (`web/assets/`, `web/index.html`, `web/style.css`, `web/i18n.js`, `web/app.js`):**
+  - Plays a smooth darkroom curtain-wipe transition (`ÖNCESİ` → `SONRASI`) on first launch before the onboarding modal (skippable via **Geç / Skip**, backdrop click, `Esc`/`Enter`/`Space`, or bypassed automatically when opening a file directly; respects `prefers-reduced-motion`).
+  - Upgrades the empty-state dropzone card with a compact looping Before/After preview that you can hover to scrub manually; automatically pauses when a photo is loaded.
+
+### Tests
+- Extended `test_static_assets_prevent_stale_webview_cache` to verify `/static/assets/welcome_before.jpg` and `/static/assets/welcome_after.jpg` serve HTTP `200` `image/jpeg`.
+
+---
+
 ## [0.5.2] - 2026-12-30
 
 ### Added

@@ -1707,6 +1707,12 @@ def test_static_assets_prevent_stale_webview_cache():
         assert r_asset.status_code == 200
         assert "no-store" in r_asset.headers.get("cache-control", "")
 
+    for img_asset in ("/static/assets/welcome_before.jpg", "/static/assets/welcome_after.jpg"):
+        r_img = client.get(img_asset)
+        assert r_img.status_code == 200
+        assert r_img.headers["content-type"].startswith("image/jpeg")
+        assert len(r_img.content) > 10_000
+
 
 def test_atomic_save_inplace_and_tiff_metadata_preservation(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path / "data"))
