@@ -2,7 +2,7 @@
 ; Builds Girgir-Setup.exe with Start Menu & Desktop shortcuts, per-user (no Admin password needed).
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 
 [Setup]

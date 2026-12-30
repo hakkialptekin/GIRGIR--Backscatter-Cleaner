@@ -950,3 +950,216 @@ def test_bmp_and_jp2_roundtrip_io(tmp_path: Path):
     assert reloaded_jfif.source_format == "JPEG"
     assert reloaded_jfif.rgb.shape == clean.shape
     assert float(np.mean(np.abs(reloaded_jfif.rgb - clean))) < 0.03
+
+
+def test_client_lifecycle_heartbeat_and_goodbye_endpoints():
+    import time
+
+    from backscatter_cleaner.server import ClientLifecycle
+
+    app = create_app()
+    client = TestClient(app)
+
+    # Health probe must NOT mark a browser client as connected
+    r_probe = client.get("/api/status?probe=1")
+    assert r_probe.status_code == 200
+    snap = app.state.lifecycle.snapshot()
+    assert snap["ever_connected"] is False
+    assert snap["active_clients"] == 0
+
+    # Loading "/" marks ever_connected=True
+    r_index = client.get("/")
+    assert r_index.status_code == 200
+    snap = app.state.lifecycle.snapshot()
+    assert snap["ever_connected"] is True
+    assert snap["active_clients"] == 0
+    assert snap["last_disconnect"] is None
+
+    # Heartbeat registers active client
+    r_hb = client.post("/api/client/heartbeat", json={"client_id": "win-1"})
+    assert r_hb.status_code == 200
+    snap = app.state.lifecycle.snapshot()
+    assert snap["active_clients"] == 1
+    assert snap["last_disconnect"] is None
+
+    # Goodbye removes client and sets last_disconnect
+    r_bye = client.post("/api/client/goodbye?client_id=win-1")
+    assert r_bye.status_code == 200
+    snap = app.state.lifecycle.snapshot()
+    assert snap["active_clients"] == 0
+    assert snap["last_disconnect"] is not None
+
+    # Stale client pruning works after stale_s
+    lc = ClientLifecycle()
+    lc.heartbeat("stale-1")
+    future = time.monotonic() + 300.0
+    snap_stale = lc.snapshot(stale_s=120.0, now=future)
+    assert snap_stale["active_clients"] == 0
+    assert snap_stale["last_disconnect"] == future
+
+
+def test_launcher_survives_edge_early_process_exit_via_heartbeat():
+    import threading
+    import time
+
+    from backscatter_cleaner.launcher import _wait_for_app_window
+    from backscatter_cleaner.server import ClientLifecycle
+
+    class FakeImmediateExitProc:
+        def poll(self):
+            return 0
+
+    lc = ClientLifecycle()
+    active_job = {"running": False}
+    result: dict[str, str] = {}
+
+    def _runner():
+        result["reason"] = _wait_for_app_window(
+            FakeImmediateExitProc(),
+            lc,
+            has_active_jobs=lambda: active_job["running"],
+            connect_grace_s=2.0,
+            disconnect_grace_s=0.15,
+            stale_client_s=120.0,
+            first_heartbeat_grace_s=2.0,
+            poll_interval_s=0.02,
+        )
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+
+    # Wait briefly after simulated early Edge exit, then send heartbeat
+    time.sleep(0.08)
+    assert t.is_alive()
+    lc.heartbeat("tab-1")
+    time.sleep(0.25)
+    assert t.is_alive()
+
+    # Simulate page reload (goodbye followed quickly by heartbeat within disconnect_grace_s)
+    lc.goodbye("tab-1")
+    time.sleep(0.05)
+    lc.heartbeat("tab-1")
+    time.sleep(0.25)
+    assert t.is_alive()
+
+    # Simulate active heal/download job while no clients are connected
+    active_job["running"] = True
+    lc.goodbye("tab-1")
+    time.sleep(0.25)
+    assert t.is_alive()
+
+    # Finish job -> exits cleanly with all_clients_closed
+    active_job["running"] = False
+    t.join(timeout=1.5)
+    assert not t.is_alive()
+    assert result["reason"] == "all_clients_closed"
+
+
+def test_launcher_exits_if_browser_never_connects():
+    from backscatter_cleaner.launcher import _wait_for_app_window
+    from backscatter_cleaner.server import ClientLifecycle
+
+    class FakeImmediateExitProc:
+        def poll(self):
+            return 0
+
+    reason = _wait_for_app_window(
+        FakeImmediateExitProc(),
+        ClientLifecycle(),
+        connect_grace_s=0.12,
+        disconnect_grace_s=0.1,
+        poll_interval_s=0.02,
+    )
+    assert reason == "never_connected"
+
+
+def test_launcher_app_mode_cmd_disables_background_mode():
+    from backscatter_cleaner.launcher import _build_app_mode_cmd
+
+    cmd = _build_app_mode_cmd(
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        "http://127.0.0.1:8765",
+        Path(r"C:\Users\test\AppData\Local\Girgir\app_window_profile"),
+    )
+    assert "--disable-background-mode" in cmd
+    assert "--app=http://127.0.0.1:8765" in cmd
+    assert r"--user-data-dir=C:\Users\test\AppData\Local\Girgir\app_window_profile" in cmd
+
+
+def test_launcher_native_window_configures_webview_settings(monkeypatch, tmp_path: Path):
+    import sys
+    import types
+
+    from backscatter_cleaner import launcher
+
+    captured: dict = {}
+
+    class FakeEvent:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, fn):
+            self.handlers.append(fn)
+            return self
+
+    class FakeWindow:
+        def __init__(self):
+            self.events = types.SimpleNamespace(shown=FakeEvent())
+
+    fake_webview = types.ModuleType("webview")
+    fake_webview.settings = {}
+
+    def fake_create_window(**kwargs):
+        captured["create_kwargs"] = kwargs
+        return FakeWindow()
+
+    def fake_start(**kwargs):
+        captured["start_kwargs"] = kwargs
+
+    fake_webview.create_window = fake_create_window
+    fake_webview.start = fake_start
+
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    monkeypatch.setattr(launcher, "get_data_root", lambda: tmp_path)
+
+    ok = launcher._launch_native_window("http://127.0.0.1:9999")
+    assert ok is True
+    assert fake_webview.settings["ALLOW_DOWNLOADS"] is True
+    assert fake_webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] is True
+    assert captured["create_kwargs"]["url"] == "http://127.0.0.1:9999"
+    assert captured["create_kwargs"]["background_color"] == "#191919"
+    assert captured["start_kwargs"]["private_mode"] is False
+    assert Path(captured["start_kwargs"]["storage_path"]) == tmp_path / "webview_profile"
+    if sys.platform == "win32":
+        assert captured["start_kwargs"]["gui"] == "edgechromium"
+    else:
+        assert captured["start_kwargs"]["gui"] is None
+
+
+def test_launcher_native_window_falls_back_on_webview_error(monkeypatch, tmp_path: Path):
+    import sys
+    import types
+
+    from backscatter_cleaner import launcher
+
+    class FakeEvent:
+        def __iadd__(self, fn):
+            return self
+
+    class FakeWindow:
+        def __init__(self):
+            self.events = types.SimpleNamespace(shown=FakeEvent())
+
+    fake_webview = types.ModuleType("webview")
+    fake_webview.settings = {}
+    fake_webview.create_window = lambda **kwargs: FakeWindow()
+
+    def fake_start(**kwargs):
+        raise RuntimeError("WebView2 missing")
+
+    fake_webview.start = fake_start
+
+    monkeypatch.setitem(sys.modules, "webview", fake_webview)
+    monkeypatch.setattr(launcher, "get_data_root", lambda: tmp_path)
+
+    assert launcher._launch_native_window("http://127.0.0.1:9999") is False

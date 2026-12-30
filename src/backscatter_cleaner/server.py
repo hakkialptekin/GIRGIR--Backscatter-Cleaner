@@ -14,7 +14,7 @@ from typing import Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -115,6 +115,65 @@ class FeedbackRequest(MaskRequest):
     attach_photo: bool = False
     lang: str = "tr"
     healer: str = "hybrid"
+
+
+class ClientHeartbeatRequest(BaseModel):
+    client_id: str = ""
+
+
+class ClientLifecycle:
+    """Thread-safe tracker for connected Studio browser windows/tabs."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._clients: dict[str, float] = {}
+        self._ever_connected: bool = False
+        self._last_disconnect: Optional[float] = None
+        self._last_activity: float = time.monotonic()
+
+    @staticmethod
+    def _normalize_id(client_id: str) -> str:
+        cid = (client_id or "").strip()[:128]
+        return cid or "default"
+
+    def note_page_request(self) -> None:
+        now = time.monotonic()
+        with self._lock:
+            self._ever_connected = True
+            self._last_activity = now
+
+    def heartbeat(self, client_id: str) -> None:
+        cid = self._normalize_id(client_id)
+        now = time.monotonic()
+        with self._lock:
+            self._clients[cid] = now
+            self._ever_connected = True
+            self._last_disconnect = None
+            self._last_activity = now
+
+    def goodbye(self, client_id: str) -> None:
+        cid = self._normalize_id(client_id)
+        now = time.monotonic()
+        with self._lock:
+            self._clients.pop(cid, None)
+            self._last_activity = now
+            if not self._clients:
+                self._last_disconnect = now
+
+    def snapshot(self, stale_s: float = 120.0, now: Optional[float] = None) -> dict:
+        t = time.monotonic() if now is None else now
+        with self._lock:
+            stale_keys = [cid for cid, seen in self._clients.items() if (t - seen) > stale_s]
+            for cid in stale_keys:
+                self._clients.pop(cid, None)
+            if stale_keys and not self._clients and self._last_disconnect is None:
+                self._last_disconnect = t
+            return {
+                "ever_connected": self._ever_connected,
+                "active_clients": len(self._clients),
+                "last_disconnect": self._last_disconnect,
+                "last_activity": self._last_activity,
+            }
 
 
 @dataclass
@@ -323,6 +382,16 @@ def create_app() -> FastAPI:
         "error": None,
     }
     download_lock = threading.Lock()
+    lifecycle = ClientLifecycle()
+
+    def has_active_jobs() -> bool:
+        with download_lock:
+            if download_state["downloading"]:
+                return True
+        return any(s.heal_job.state == "running" for s in list(sessions.values()))
+
+    app.state.lifecycle = lifecycle
+    app.state.has_active_jobs = has_active_jobs
 
     def get_detector(detector_id: str) -> BaseDetector:
         if detector_id not in detectors_cache:
@@ -393,6 +462,20 @@ def create_app() -> FastAPI:
             "feedback_form_url": get_feedback_form_url(),
             "detectors": _discover_detectors(),
         }
+
+    @app.post("/api/client/heartbeat")
+    def api_client_heartbeat(
+        req: Optional[ClientHeartbeatRequest] = Body(default=None),
+        client_id: str = Query(""),
+    ):
+        cid = (req.client_id if req is not None else "") or client_id
+        lifecycle.heartbeat(cid)
+        return {"ok": True}
+
+    @app.post("/api/client/goodbye")
+    def api_client_goodbye(client_id: str = Query("")):
+        lifecycle.goodbye(client_id or "default")
+        return {"ok": True}
 
     @app.get("/api/update/check")
     def api_update_check():
@@ -985,6 +1068,7 @@ def create_app() -> FastAPI:
 
         @app.get("/")
         def index():
+            lifecycle.note_page_request()
             return FileResponse(str(WEB_DIR / "index.html"), headers={"Cache-Control": "no-store"})
 
     return app

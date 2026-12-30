@@ -7,5 +7,6 @@ onnxruntime>=1.22.0
 fastapi>=0.115.0
 uvicorn>=0.32.0
 python-multipart>=0.0.12
+pywebview>=5.3
 httpx>=0.28.0
 pytest>=8.3.0

@@ -800,7 +800,7 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
     setStatus(t("status_mask_saved", { name: stem }));
   });
 
@@ -2053,6 +2053,47 @@
       render();
     }
   });
+
+  // ---------- Client Lifecycle Signaling ----------
+  const CLIENT_ID =
+    window.crypto && typeof window.crypto.randomUUID === "function"
+      ? window.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  let _goodbyeSent = false;
+
+  function sendClientHeartbeat() {
+    fetch("/api/client/heartbeat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: CLIENT_ID }),
+      keepalive: true,
+    }).catch(() => {});
+  }
+
+  function sendClientGoodbye() {
+    if (_goodbyeSent) return;
+    _goodbyeSent = true;
+    const url = `/api/client/goodbye?client_id=${encodeURIComponent(CLIENT_ID)}`;
+    if (navigator.sendBeacon && navigator.sendBeacon(url)) {
+      return;
+    }
+    fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+  }
+
+  sendClientHeartbeat();
+  setInterval(sendClientHeartbeat, 4000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      _goodbyeSent = false;
+      sendClientHeartbeat();
+    }
+  });
+  window.addEventListener("pageshow", () => {
+    _goodbyeSent = false;
+    sendClientHeartbeat();
+  });
+  window.addEventListener("pagehide", sendClientGoodbye);
+  window.addEventListener("beforeunload", sendClientGoodbye);
 
   // Boot with Turkish default (or saved preference)
   window.I18N.applyDomTranslations();

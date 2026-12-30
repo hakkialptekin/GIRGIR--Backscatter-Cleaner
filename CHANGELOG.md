@@ -2,6 +2,21 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.3.1] - 2026-12-30
+
+### Changed & Added
+- **Native Desktop Window (`pywebview` + Windows WebView2):** Gırgır now opens in its own native desktop window instead of spawning an external Microsoft Edge process (`launcher.py`, `requirements.txt`, `pyproject.toml`, `packaging/Girgir.spec`), with Windows dark title bar, native window/taskbar icon, persistent `webview_profile` storage (`private_mode=False`), enabled downloads (`ALLOW_DOWNLOADS`), external links opened in the system browser (`OPEN_EXTERNAL_LINKS_IN_BROWSER`), and automatic fallback to browser mode (`--edge-app`, `--browser`, `--debug`).
+- **Release Smoke-Test Verification:** Frozen Windows builds now verify `import webview` inside `--smoke-test` alongside HTTP server checks, and `Girgir.spec` bundles `webview`, `pythonnet`, and `clr_loader` via `collect_all`.
+
+### Fixed
+- **Windows Installed `.exe` `ERR_CONNECTION_REFUSED` (`127.0.0.1 refused to connect`):** Fixed premature local server shutdown caused by Microsoft Edge exiting its initial launcher process early on Windows. Added 1:1 native window lifecycle via `pywebview`, plus fallback client heartbeat/goodbye signaling (`POST /api/client/heartbeat`, `POST /api/client/goodbye`, `web/app.js`), `--disable-background-mode` on Chromium fallback, single-instance reuse (`server_instance.json`) in fallback mode, `SO_EXCLUSIVEADDRUSE` port selection on Windows, timestamped launcher diagnostics in `girgir.log`, and a native Windows startup error dialog if the backend fails to boot.
+- **WebView2 Mask Export Race:** Deferred `URL.revokeObjectURL` on mask PNG downloads in `web/app.js` so WebView2 completes reading the blob before revocation.
+
+### Tests
+- Added 6 unit/API tests in `tests/test_pipeline.py` covering client lifecycle heartbeats/goodbyes, early Edge exit survival, reload/active-job protection, `--disable-background-mode`, and `pywebview` native window configuration & fallback (24 tests total).
+
+---
+
 ## [0.3.0] - 2026-12-30
 
 ### Added
