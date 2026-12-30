@@ -404,8 +404,12 @@ class BackscatterHealer:
                 self._lama_engine = engine
         return self._lama_engine
 
-    def warmup_lama_async(self) -> None:
-        """Preload the LaMa ONNX session on a background daemon thread."""
+    def warmup_lama_async(self, delay_s: float = 2.0) -> None:
+        """Preload the LaMa ONNX session on a delayed background daemon timer.
+
+        Delaying briefly lets initial photo upload, mask preview, and quick
+        Auto-Protect (u2netp) finish with uncontended CPU/memory.
+        """
         if not self.lama_available:
             return
         key = self.lama_model_path.resolve()
@@ -423,7 +427,10 @@ class BackscatterHealer:
                 with _LAMA_ENGINE_LOCK:
                     _warming_keys.discard(key)
 
-        threading.Thread(target=_load, name="lama-warmup", daemon=True).start()
+        timer = threading.Timer(max(0.0, float(delay_s)), _load)
+        timer.name = "lama-warmup"
+        timer.daemon = True
+        timer.start()
 
     def _heal_telea_pass(
         self,

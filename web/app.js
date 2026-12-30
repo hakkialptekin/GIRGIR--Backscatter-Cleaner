@@ -665,11 +665,8 @@
     setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
   }
 
-  let _lastNativeDndTs = 0;
-
   async function openLocalPath(filePath) {
     if (!filePath) return;
-    _lastNativeDndTs = Date.now();
     const baseName = String(filePath).split(/[\\/]/).pop() || filePath;
     setBusy(true, t("busy_loading", { name: baseName }));
     setStatus(t("status_uploading", { name: baseName }));
@@ -732,6 +729,7 @@
       }
     } catch (err) {
       console.error(err);
+      setStatus(formatErr(err.message || t("err_open_local")));
     }
   }
 
@@ -766,15 +764,6 @@
     viewport.classList.remove("dragover");
     const file = e.dataTransfer.files[0];
     if (!file) return;
-    if (window.__girgirNativeDnd) {
-      const dropTs = Date.now();
-      setTimeout(() => {
-        if (_lastNativeDndTs < dropTs - 50) {
-          uploadFile(file);
-        }
-      }, 150);
-      return;
-    }
     uploadFile(file);
   });
 
@@ -1016,6 +1005,7 @@
         );
       } catch (err) {
         console.error(err);
+        setStatus(formatErr(err.message || t("err_save_local")));
       }
       if (!targetPath) return;
 
@@ -1176,6 +1166,7 @@
         targetPath = await window.pywebview.api.pick_save_mask(state.sourceDir || "", `${stem}_mask.png`);
       } catch (err) {
         console.error(err);
+        setStatus(formatErr(err.message || t("err_save_local")));
       }
       if (!targetPath) return;
 
@@ -2746,9 +2737,6 @@
       state.spaceHeld = false;
       canvas.classList.toggle("painting", BRUSH_TOOLS.includes(state.tool));
       canvas.classList.toggle("eyedropper", state.tool === "eyedropper");
-    } else if (e.key === "?") {
-      e.preventDefault();
-      openHelpModal("tools");
     } else if (e.key === "\\") {
       state.holdBefore = false;
       if (state.viewMode === "split" && state.cleanedImg) {

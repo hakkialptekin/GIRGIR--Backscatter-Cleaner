@@ -1,0 +1,13 @@
+Girgir v0.4.2 - 2026-12-30
+===========================
+
+Note for v0.4.1 users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Fixed:
+- Stale WebView2 Static Cache (server.py): Added no-store/no-cache headers for /static/* and ?v=0.4.2 cache-busting query strings for style.css, i18n.js, and app.js in GET /. Fixes btn_help, tool_touchup, tool_restore, and btn_redo rendering raw translation keys and failing to respond after upgrading from v0.3.x.
+- Integrated GPU DirectML Slowdown / "Not Responding" (ort_utils.py, subject_protect.py, healer.py): DirectML now requires a discrete GPU with >= 2 GiB dedicated VRAM (skipping low-VRAM integrated GPUs such as Intel Iris Xe unless GIRGIR_DML_ALLOW_IGPU=1). Subject detection (u2netp.onnx) always runs on fast CPU with no GPU stall, and background LaMa warmup is delayed by 2.0s so photo loading and Auto-Protect stay snappy.
+- Native File Dialog STA Return & Help Shortcut (launcher.py, web/app.js): Fixed WinForms Invoke(Func[Type](...)) return-value marshaling for Open / Save As dialogs, removed the broken native DnD startup hook, surfaced native dialog errors cleanly in the status bar, and removed the duplicate "?" keyup listener that popped up Help while typing in text fields.
+
+Tests:
+- Expanded test suite to 33 tests covering WebView2 cache-busting, DirectML VRAM gating, CPU SubjectProtector, and WinForms STA dialog invocation.

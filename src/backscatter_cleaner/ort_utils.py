@@ -10,6 +10,7 @@ from typing import Optional
 
 _DXGI_ADAPTER_FLAG_SOFTWARE = 0x2
 _IDXGIFACTORY1_GUID = "{770aae78-f26f-4dba-a829-253c83d1b387}"
+_MIN_DML_DEDICATED_VRAM_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB (skips 128–512 MB integrated GPUs)
 
 
 def _is_cpu_forced() -> bool:
@@ -19,14 +20,46 @@ def _is_cpu_forced() -> bool:
     return False
 
 
-def _find_windows_dml_device() -> Optional[tuple[int, str]]:
-    """Return (device_id, adapter_name) for the best hardware DXGI GPU on Windows, else None.
+def _allow_dml_igpu() -> bool:
+    return os.environ.get("GIRGIR_DML_ALLOW_IGPU", "").strip().lower() in ("1", "true", "yes", "on")
 
-    Filters out software/WARP adapters (e.g. Microsoft Basic Render Driver on CI VMs)
-    so DirectML is only engaged when a real hardware GPU is present.
+
+def _select_dml_adapter(
+    adapters: list[tuple[int, str, int, int]],
+    *,
+    allow_igpu: bool = False,
+) -> Optional[tuple[int, str]]:
+    """Pick the best hardware DirectML GPU from (index, name, vram_bytes, flags).
+
+    Skips software/WARP adapters and, unless allow_igpu=True, integrated GPUs
+    with less than 2 GiB dedicated VRAM (which share memory/queues with WebView2
+    and stall during DirectML HLSL shader compilation).
     """
-    if sys.platform != "win32":
+    best: Optional[tuple[int, int, str]] = None  # (vram_bytes, -index, name)
+    for idx, raw_name, vram, flags in adapters:
+        name = str(raw_name).strip()
+        if not name:
+            continue
+        is_software = bool(flags & _DXGI_ADAPTER_FLAG_SOFTWARE) or (
+            "microsoft basic render driver" in name.lower()
+        )
+        if is_software:
+            continue
+        if not allow_igpu and int(vram) < _MIN_DML_DEDICATED_VRAM_BYTES:
+            continue
+        cand = (int(vram), -int(idx), name)
+        if best is None or cand > best:
+            best = cand
+
+    if best is None:
         return None
+    return (-best[1], best[2])
+
+
+def _enumerate_windows_dxgi_adapters() -> list[tuple[int, str, int, int]]:
+    """Enumerate DXGI adapters on Windows as (index, description, dedicated_vram_bytes, flags)."""
+    if sys.platform != "win32":
+        return []
     try:
         import ctypes
         from ctypes import wintypes
@@ -71,9 +104,9 @@ def _find_windows_dml_device() -> Optional[tuple[int, str]]:
         dxgi.CreateDXGIFactory1.restype = ctypes.c_long
 
         if dxgi.CreateDXGIFactory1(ctypes.byref(iid), ctypes.byref(factory)) != 0 or not factory.value:
-            return None
+            return []
 
-        best: Optional[tuple[int, int, str]] = None  # (vram_bytes, -index, desc)
+        results: list[tuple[int, str, int, int]] = []
         release_factory = None
         try:
             vtbl = ctypes.cast(
@@ -108,15 +141,14 @@ def _find_windows_dml_device() -> Optional[tuple[int, str]]:
 
                     desc = _DXGI_ADAPTER_DESC1()
                     if get_desc1(adapter, ctypes.byref(desc)) == 0:
-                        name = str(desc.Description).strip()
-                        is_software = bool(desc.Flags & _DXGI_ADAPTER_FLAG_SOFTWARE) or (
-                            "microsoft basic render driver" in name.lower()
+                        results.append(
+                            (
+                                idx,
+                                str(desc.Description).strip(),
+                                int(desc.DedicatedVideoMemory),
+                                int(desc.Flags),
+                            )
                         )
-                        if not is_software and name:
-                            vram = int(desc.DedicatedVideoMemory)
-                            cand = (vram, -idx, name)
-                            if best is None or cand > best:
-                                best = cand
                 finally:
                     if release_adapter is not None and adapter.value:
                         release_adapter(adapter)
@@ -125,11 +157,21 @@ def _find_windows_dml_device() -> Optional[tuple[int, str]]:
             if release_factory is not None and factory.value:
                 release_factory(factory)
 
-        if best is None:
-            return None
-        return (-best[1], best[2])
+        return results
     except Exception:
-        return None
+        return []
+
+
+def _find_windows_dml_device() -> Optional[tuple[int, str]]:
+    """Return (device_id, adapter_name) for the best discrete DXGI GPU on Windows, else None.
+
+    Filters out software/WARP adapters (e.g. Microsoft Basic Render Driver on CI VMs)
+    and low-VRAM integrated GPUs (< 2 GiB dedicated VRAM) unless GIRGIR_DML_ALLOW_IGPU=1.
+    """
+    return _select_dml_adapter(
+        _enumerate_windows_dxgi_adapters(),
+        allow_igpu=_allow_dml_igpu(),
+    )
 
 
 def _build_provider_candidates(

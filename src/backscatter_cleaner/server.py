@@ -16,7 +16,7 @@ from typing import Optional
 import cv2
 import numpy as np
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -1541,7 +1541,14 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         }
 
     if WEB_DIR.exists():
-        app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+        class _NoCacheStaticFiles(StaticFiles):
+            async def get_response(self, path: str, scope):
+                resp = await super().get_response(path, scope)
+                resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+                resp.headers["Pragma"] = "no-cache"
+                return resp
+
+        app.mount("/static", _NoCacheStaticFiles(directory=str(WEB_DIR)), name="static")
 
         @app.get("/favicon.ico")
         def favicon_ico():
@@ -1556,6 +1563,15 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         @app.get("/")
         def index():
             lifecycle.note_page_request()
-            return FileResponse(str(WEB_DIR / "index.html"), headers={"Cache-Control": "no-store"})
+            html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+            for asset in ("/static/style.css", "/static/i18n.js", "/static/app.js"):
+                html = html.replace(f'"{asset}"', f'"{asset}?v={__version__}"')
+            return HTMLResponse(
+                content=html,
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate",
+                    "Pragma": "no-cache",
+                },
+            )
 
     return app

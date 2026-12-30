@@ -112,7 +112,7 @@ class SubjectProtector:
                 sess, provider, _ = create_ort_session(
                     path,
                     cpu_threads_cap=6,
-                    prefer_gpu=True,
+                    prefer_gpu=False,
                 )
                 _SUBJECT_ENGINE_CACHE[key] = (sess, provider, threading.Lock())
             sess, provider, run_lock = _SUBJECT_ENGINE_CACHE[key]

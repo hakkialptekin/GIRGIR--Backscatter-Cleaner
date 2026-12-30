@@ -2,6 +2,18 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.4.2] - 2026-12-30
+
+### Fixed
+- **Stale WebView2 Static Cache (`server.py`):** Added `_NoCacheStaticFiles` (`Cache-Control: no-store, no-cache, must-revalidate`, `Pragma: no-cache`) for `/static/*` and versioned `?v={__version__}` query strings for `/static/style.css`, `/static/i18n.js`, and `/static/app.js` in `GET /`. Fixes `btn_help`, `tool_touchup`, `tool_restore`, and `btn_redo` showing raw i18n keys and not responding after upgrading from `v0.3.x`.
+- **Integrated GPU DirectML Slowdown / "Not Responding" (`ort_utils.py`, `subject_protect.py`, `healer.py`):** DirectML now requires a discrete GPU with `>= 2 GiB` dedicated VRAM (skipping low-VRAM integrated GPUs like Intel Iris Xe unless `GIRGIR_DML_ALLOW_IGPU=1`). `SubjectProtector` (`u2netp.onnx`) now always runs on fast CPU (`prefer_gpu=False`, ~250–550 ms) with zero GPU stall, and `warmup_lama_async()` is delayed by 2.0s via a daemon timer so initial photo load and Auto-Protect stay responsive.
+- **Native File Dialog STA Return & Help Shortcut (`launcher.py`, `web/app.js`):** Wrapped WinForms `Invoke(Func[Type](...))` dialog calls in a `None`-returning closure capturing the tuple into `result_box` so Open / Save As never hits a `System.Type` marshaling error. Removed the dead native DnD hook and JS fallback, surfaced native dialog errors in the status bar, and removed the duplicate `?` `keyup` listener that opened the Help modal while typing `?` in text fields.
+
+### Tests
+- Expanded test suite to 33 passing tests covering stale-cache prevention headers and versioned asset URLs, DirectML iGPU/discrete VRAM gating, CPU-only `SubjectProtector`, and WinForms STA `InvokeRequired=True` dialog invocation.
+
+---
+
 ## [0.4.1] - 2026-12-30
 
 ### Fixed

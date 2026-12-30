@@ -153,7 +153,14 @@ class NativeDesktopBridge:
             if native is not None and getattr(native, "InvokeRequired", False):
                 from System import Func, Type
 
-                res = native.Invoke(Func[Type](_call))
+                result_box: list = []
+
+                def _invoke_on_ui():
+                    result_box.append(_call())
+                    return None
+
+                native.Invoke(Func[Type](_invoke_on_ui))
+                res = result_box[0] if result_box else None
             else:
                 res = _call()
         else:
@@ -544,35 +551,6 @@ def _apply_win32_window_polish(window, icon_path: Optional[Path]) -> None:
         pass
 
 
-def _bind_native_viewport_dnd(window) -> None:
-    """Attach pywebview native drag-and-drop on #viewport so dropped TIFFs load from disk."""
-    try:
-        from webview.dom import DOMEventHandler
-
-        viewport_el = window.dom.get_element("#viewport")
-        if viewport_el is None:
-            return
-
-        def _on_drop(e) -> None:
-            try:
-                files = (e or {}).get("dataTransfer", {}).get("files", [])
-                for f in files:
-                    full_path = f.get("pywebviewFullPath") if isinstance(f, dict) else None
-                    if not full_path:
-                        continue
-                    if Path(full_path).suffix.lower() not in SUPPORTED_EXTS:
-                        continue
-                    window.evaluate_js(f"window.__girgirOpenLocalPath && window.__girgirOpenLocalPath({json.dumps(str(full_path))});")
-                    break
-            except Exception as exc:
-                _log_launcher(f"Native DnD drop handler error: {exc}")
-
-        viewport_el.events.drop += DOMEventHandler(_on_drop, prevent_default=True, stop_propagation=True)
-        window.evaluate_js("window.__girgirNativeDnd = true;")
-    except Exception as exc:
-        _log_launcher(f"Native DnD hook skipped: {exc}")
-
-
 def _launch_native_window(
     url: str,
     *,
@@ -617,11 +595,6 @@ def _launch_native_window(
 
         try:
             window.events.shown += lambda: _apply_win32_window_polish(window, icon_path)
-        except Exception:
-            pass
-        try:
-            if hasattr(window.events, "loaded"):
-                window.events.loaded += lambda: _bind_native_viewport_dnd(window)
         except Exception:
             pass
 

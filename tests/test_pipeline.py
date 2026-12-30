@@ -877,6 +877,8 @@ def test_subject_protector_and_auto_protect_api():
 
     assert is_subject_model_available() is True
     protector = SubjectProtector()
+    _, subj_provider, _, _ = protector._get_session_entry()
+    assert subj_provider == "CPUExecutionProvider"
 
     # Empty uniform blue water must NOT hallucinate a large subject mask
     flat_water = np.full((256, 320, 3), [0.05, 0.18, 0.34], dtype=np.float32)
@@ -1313,6 +1315,17 @@ def test_ort_utils_directml_options_and_cpu_fallback(monkeypatch):
     assert prov_fb == "CPUExecutionProvider"
     assert dev_fb == "CPU"
 
+    # Case 4: DXGI adapter selection skips software & < 2 GiB integrated GPUs unless opted in
+    igpu_only = [
+        (0, "Intel(R) Iris(R) Xe Graphics", 128 * 1024 * 1024, 0),
+        (1, "Microsoft Basic Render Driver", 0, 2),
+    ]
+    assert ort_utils._select_dml_adapter(igpu_only, allow_igpu=False) is None
+    assert ort_utils._select_dml_adapter(igpu_only, allow_igpu=True) == (0, "Intel(R) Iris(R) Xe Graphics")
+
+    with_discrete = igpu_only + [(2, "NVIDIA GeForce RTX 4060", 8 * 1024 * 1024 * 1024, 0)]
+    assert ort_utils._select_dml_adapter(with_discrete, allow_igpu=False) == (2, "NVIDIA GeForce RTX 4060")
+
 
 def test_negative_eyedropper_api_and_exclusion():
     _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
@@ -1530,7 +1543,10 @@ def test_native_open_save_local_and_startup_file_api(tmp_path: Path):
     assert out_mask.exists()
 
 
-def test_native_bridge_dialog_filters_and_return_normalization():
+def test_native_bridge_dialog_filters_and_return_normalization(monkeypatch):
+    import sys
+    import types
+
     from webview.util import parse_file_type
 
     from backscatter_cleaner import launcher
@@ -1550,9 +1566,10 @@ def test_native_bridge_dialog_filters_and_return_normalization():
     assert launcher._normalize_dialog_result("C:\\b.png") == "C:\\b.png"
 
     class FakeWin:
-        def __init__(self, ret):
+        def __init__(self, ret, native=None):
             self.ret = ret
             self.calls = []
+            self.native = native
 
         def create_file_dialog(self, **kwargs):
             self.calls.append(kwargs)
@@ -1565,6 +1582,34 @@ def test_native_bridge_dialog_filters_and_return_normalization():
     assert bridge.pick_open_photo() == r"C:\Photos\DSC01234.tif"
     assert bridge.pick_save_photo(default_filename="DSC01234_cleaned.tif", fmt="tiff16") == r"C:\Photos\DSC01234.tif"
     assert len(fw.calls) == 2
+
+    # Exercise WinForms STA InvokeRequired=True path: delegate must return None
+    # so Func[Type] never attempts to marshal a Python tuple to System.Type.
+    delegate_returns = []
+
+    class FakeNative:
+        InvokeRequired = True
+
+        def Invoke(self, delegate):
+            ret = delegate()
+            delegate_returns.append(ret)
+            return ret
+
+    class _FakeFunc:
+        def __class_getitem__(cls, _item):
+            return lambda fn: fn
+
+    fake_system = types.ModuleType("System")
+    fake_system.Func = _FakeFunc
+    fake_system.Type = object
+
+    monkeypatch.setattr(launcher.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "System", fake_system)
+
+    fw_sta = FakeWin((r"C:\Photos\STA_TEST.tif",), native=FakeNative())
+    bridge.bind_window(fw_sta)
+    assert bridge.pick_open_photo() == r"C:\Photos\STA_TEST.tif"
+    assert delegate_returns == [None]
 
 
 def test_windows_updater_launch_flags_and_script_execution(tmp_path: Path, monkeypatch):
@@ -1628,4 +1673,22 @@ def test_windows_updater_launch_flags_and_script_execution(tmp_path: Path, monke
         assert proc.wait(timeout=15) == 0
         assert marker.exists()
         assert "OK" in marker.read_text(encoding="utf-8-sig")
+
+
+def test_static_assets_prevent_stale_webview_cache():
+    from backscatter_cleaner import __version__
+
+    client = TestClient(create_app())
+
+    r_home = client.get("/")
+    assert r_home.status_code == 200
+    assert "no-store" in r_home.headers.get("cache-control", "")
+    assert f"/static/style.css?v={__version__}" in r_home.text
+    assert f"/static/i18n.js?v={__version__}" in r_home.text
+    assert f"/static/app.js?v={__version__}" in r_home.text
+
+    for asset in ("/static/app.js", "/static/i18n.js", "/static/style.css"):
+        r_asset = client.get(asset)
+        assert r_asset.status_code == 200
+        assert "no-store" in r_asset.headers.get("cache-control", "")
 
