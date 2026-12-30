@@ -5,7 +5,7 @@ All notable changes to **Gırgır** are documented here. Past source snapshots, 
 ## [0.5.1] - 2026-12-30
 
 ### Added
-- **macOS Apple Silicon (`.dmg`) Build — Beta (Unsigned):** Added `packaging/Girgir-macOS.spec` (arm64 `Girgir.app`, `u2netp.onnx` bundled, image UTIs registered), `packaging/girgir.icns` generation, and a `macos-14` GitHub Actions job in `.github/workflows/release.yml` that runs tests, builds, ad-hoc signs, smoke-tests, and packages **`Girgir-v0.5.1-macOS-arm64-Beta.dmg`** alongside Windows assets. *Currently labeled **Beta** and unsigned — run `xattr -cr /Applications/Girgir.app` once if Gatekeeper blocks first launch.*
+- **macOS Apple Silicon (`.dmg`) Build — Beta (Unsigned):** Added `packaging/Girgir-macOS.spec` (arm64 `Girgir.app`, `u2netp.onnx` bundled, image UTIs registered), `packaging/girgir.icns` generation, and a `macos-15` GitHub Actions job in `.github/workflows/release.yml` that runs tests, builds, ad-hoc signs, smoke-tests, and packages **`Girgir-v0.5.1-macOS-arm64-Beta.dmg`** alongside Windows assets. *Currently labeled **Beta** and unsigned — run `xattr -cr /Applications/Girgir.app` once if Gatekeeper blocks first launch.*
 - **macOS-Aware Updater & Smoke Test (`updater.py`, `launcher.py`):** `parse_release_payload()` now selects `.dmg` assets (never `.exe`) on macOS (`darwin`) with `can_self_update=False`, and `--smoke-test` now verifies `import webview` on both Windows and macOS frozen bundles.
 
 ### Changed
