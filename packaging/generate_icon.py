@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 ICO_PATH = ROOT / "packaging" / "girgir.ico"
+ICNS_PATH = ROOT / "packaging" / "girgir.icns"
 FAVICON_PATH = ROOT / "web" / "favicon.png"
 WEB_ICO_PATH = ROOT / "web" / "favicon.ico"
 SIZE = 1024
@@ -151,7 +152,8 @@ def generate_icon() -> None:
     ico_sizes = [(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (24, 24), (16, 16)]
     final_1024.save(ICO_PATH, format="ICO", sizes=ico_sizes)
     final_1024.save(WEB_ICO_PATH, format="ICO", sizes=ico_sizes)
-    print(f"Generated {ICO_PATH} ({ICO_PATH.stat().st_size} bytes), {WEB_ICO_PATH}, and {FAVICON_PATH}")
+    final_1024.save(ICNS_PATH, format="ICNS")
+    print(f"Generated {ICO_PATH} ({ICO_PATH.stat().st_size} bytes), {ICNS_PATH} ({ICNS_PATH.stat().st_size} bytes), {WEB_ICO_PATH}, and {FAVICON_PATH}")
 
 
 if __name__ == "__main__":

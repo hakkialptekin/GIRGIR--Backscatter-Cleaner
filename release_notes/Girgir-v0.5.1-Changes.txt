@@ -1,0 +1,19 @@
+Girgir v0.5.1 - 2026-12-30
+===========================
+
+Note for v0.4.x / v0.5.0 Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- macOS Apple Silicon (arm64) Build — BETA (Unsigned): Added Girgir-v0.5.1-macOS-arm64-Beta.dmg built on Apple Silicon CI with bundled u2netp.onnx and macOS-aware updater (.dmg download link instead of .exe).
+
+macOS Apple Silicon (BETA / Unsigned) Install Note:
+This macOS release is currently in BETA and is not notarized with an Apple Developer ID yet.
+After dragging Girgir.app into Applications, if Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once in Terminal:
+  xattr -cr /Applications/Girgir.app
+(Or allow it in System Settings -> Privacy & Security -> Open Anyway.)
+1-click in-app self-update is Windows-only for now; macOS opens the Releases page for the latest .dmg.
+
+Changed:
+- Grouped Protect Tools in Left Floating Dock: Moved Auto-Protect Subject (S) directly beneath Protect Brush (P) and Lasso Protect (L), above Add (A) and Eraser (E). Updated Help modal and README Tools Reference order to match.
+- Turkish Localization Polish: Reviewed and improved Turkish strings across the UI, tooltips, status bar, Help guide, and README for clearer, more natural Turkish photography terminology (including fixing Eyedropper Alt+Click phrasing, Koruma Kementi, Leke Düzelt, Orijinali Geri Getir, Maske Renkleri, Gezinme Haritası, and localized shortcut badges).

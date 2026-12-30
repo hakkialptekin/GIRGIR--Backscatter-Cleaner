@@ -75,14 +75,21 @@ def _ps_single_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def parse_release_payload(data: dict, current_version: str = __version__) -> dict:
+def parse_release_payload(
+    data: dict,
+    current_version: str = __version__,
+    platform: Optional[str] = None,
+) -> dict:
     """Extract normalized update info from a GitHub Releases API JSON response."""
+    target_platform = platform if platform is not None else sys.platform
     tag = str(data.get("tag_name") or "").strip()
     html_url = str(data.get("html_url") or "").strip()
     notes = str(data.get("body") or "").strip()
 
     windows_setup_url: Optional[str] = None
     windows_zip_url: Optional[str] = None
+    macos_dmg_url: Optional[str] = None
+    macos_dmg_preferred = False
     detector_onnx_assets: list[dict] = []
 
     for asset in data.get("assets") or []:
@@ -93,6 +100,11 @@ def parse_release_payload(data: dict, current_version: str = __version__) -> dic
             windows_setup_url = dl_url
         elif low.endswith(".zip") and ("win" in low or "windows" in low or "portable" in low):
             windows_zip_url = dl_url
+        elif low.endswith(".dmg"):
+            is_preferred = "arm64" in low or "macos" in low
+            if macos_dmg_url is None or (is_preferred and not macos_dmg_preferred):
+                macos_dmg_url = dl_url
+                macos_dmg_preferred = is_preferred
         elif low.endswith(".onnx") and "lama" not in low and "u2netp" not in low:
             detector_onnx_assets.append(
                 {
@@ -102,6 +114,11 @@ def parse_release_payload(data: dict, current_version: str = __version__) -> dic
                 }
             )
 
+    if target_platform == "darwin":
+        download_url = macos_dmg_url or html_url
+    else:
+        download_url = windows_setup_url or windows_zip_url or html_url
+
     return {
         "configured": True,
         "current_version": current_version,
@@ -109,10 +126,11 @@ def parse_release_payload(data: dict, current_version: str = __version__) -> dic
         "latest_tag": tag,
         "update_available": bool(tag and is_newer_version(tag, current_version)),
         "release_url": html_url,
-        "download_url": windows_setup_url or windows_zip_url or html_url,
+        "download_url": download_url,
         "setup_url": windows_setup_url or "",
         "portable_zip_url": windows_zip_url or "",
-        "can_self_update": bool(is_frozen() and sys.platform == "win32" and (windows_setup_url or windows_zip_url)),
+        "macos_dmg_url": macos_dmg_url or "",
+        "can_self_update": bool(is_frozen() and target_platform == "win32" and (windows_setup_url or windows_zip_url)),
         "detector_models": detector_onnx_assets,
         "notes_preview": notes[:300],
     }
@@ -367,6 +385,7 @@ def check_for_updates(
             "download_url": "",
             "setup_url": "",
             "portable_zip_url": "",
+            "macos_dmg_url": "",
             "can_self_update": False,
             "detector_models": [],
             "notes_preview": "",

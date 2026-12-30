@@ -468,35 +468,50 @@ def test_updater_version_comparison_and_endpoint():
     assert is_newer_version("v0.2.0", "0.2.0") is False
     assert is_newer_version("v0.1.9", "0.2.0") is False
 
-    parsed = parse_release_payload(
-        {
-            "tag_name": "v0.4.0",
-            "html_url": "https://github.com/example/backscatter-cleaner/releases/tag/v0.4.0",
-            "body": "Better bokeh detection",
-            "assets": [
-                {
-                    "name": "Girgir-Setup.exe",
-                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-Setup.exe",
-                    "size": 52345678,
-                },
-                {
-                    "name": "Girgir-Windows-Portable.zip",
-                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-Windows-Portable.zip",
-                    "size": 51345678,
-                },
-                {
-                    "name": "detector_v2.onnx",
-                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/detector_v2.onnx",
-                    "size": 25000000,
-                },
-            ],
-        },
-        current_version="0.2.0",
-    )
-    assert parsed["update_available"] is True
-    assert parsed["latest_version"] == "0.4.0"
-    assert parsed["download_url"].endswith("Girgir-Setup.exe")
-    assert len(parsed["detector_models"]) == 1
+    payload = {
+        "tag_name": "v0.5.1",
+        "html_url": "https://github.com/example/backscatter-cleaner/releases/tag/v0.5.1",
+        "body": "Better bokeh detection",
+        "assets": [
+            {
+                "name": "Girgir-Setup.exe",
+                "browser_download_url": "https://github.com/example/girgir/releases/download/v0.5.1/Girgir-Setup.exe",
+                "size": 52345678,
+            },
+            {
+                "name": "Girgir-Windows-Portable.zip",
+                "browser_download_url": "https://github.com/example/girgir/releases/download/v0.5.1/Girgir-Windows-Portable.zip",
+                "size": 51345678,
+            },
+            {
+                "name": "Girgir-v0.5.1-macOS-arm64-Beta.dmg",
+                "browser_download_url": "https://github.com/example/girgir/releases/download/v0.5.1/Girgir-v0.5.1-macOS-arm64-Beta.dmg",
+                "size": 48345678,
+            },
+            {
+                "name": "detector_v2.onnx",
+                "browser_download_url": "https://github.com/example/girgir/releases/download/v0.5.1/detector_v2.onnx",
+                "size": 25000000,
+            },
+        ],
+    }
+
+    parsed_win = parse_release_payload(payload, current_version="0.2.0", platform="win32")
+    assert parsed_win["update_available"] is True
+    assert parsed_win["latest_version"] == "0.5.1"
+    assert parsed_win["download_url"].endswith("Girgir-Setup.exe")
+    assert parsed_win["macos_dmg_url"].endswith("Girgir-v0.5.1-macOS-arm64-Beta.dmg")
+    assert len(parsed_win["detector_models"]) == 1
+
+    parsed_mac = parse_release_payload(payload, current_version="0.2.0", platform="darwin")
+    assert parsed_mac["download_url"].endswith("Girgir-v0.5.1-macOS-arm64-Beta.dmg")
+    assert parsed_mac["macos_dmg_url"].endswith(".dmg")
+    assert parsed_mac["can_self_update"] is False
+
+    payload_no_dmg = dict(payload, assets=[a for a in payload["assets"] if not a["name"].endswith(".dmg")])
+    parsed_mac_nodmg = parse_release_payload(payload_no_dmg, current_version="0.2.0", platform="darwin")
+    assert parsed_mac_nodmg["download_url"] == payload["html_url"]
+    assert parsed_mac_nodmg["macos_dmg_url"] == ""
 
     client = TestClient(create_app())
     r = client.get("/api/update/check")

@@ -2,6 +2,18 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.1] - 2026-12-30
+
+### Added
+- **macOS Apple Silicon (`.dmg`) Build — Beta (Unsigned):** Added `packaging/Girgir-macOS.spec` (arm64 `Girgir.app`, `u2netp.onnx` bundled, image UTIs registered), `packaging/girgir.icns` generation, and a `macos-14` GitHub Actions job in `.github/workflows/release.yml` that runs tests, builds, ad-hoc signs, smoke-tests, and packages **`Girgir-v0.5.1-macOS-arm64-Beta.dmg`** alongside Windows assets. *Currently labeled **Beta** and unsigned — run `xattr -cr /Applications/Girgir.app` once if Gatekeeper blocks first launch.*
+- **macOS-Aware Updater & Smoke Test (`updater.py`, `launcher.py`):** `parse_release_payload()` now selects `.dmg` assets (never `.exe`) on macOS (`darwin`) with `can_self_update=False`, and `--smoke-test` now verifies `import webview` on both Windows and macOS frozen bundles.
+
+### Changed
+- **Grouped Protect Tools in Left Floating Dock:** Moved **Auto-Protect Subject (`S`)** directly beneath **Protect Brush (`P`)** and **Lasso Protect (`L`)** (above **Add** and **Eraser**) so all three green Protect tools sit together. Mirrored the updated order in the Help modal (`?`) and both bilingual Tools Reference tables in `README.md`.
+- **Full Turkish Localization Polish (`web/i18n.js`, `web/index.html`, `README.md`):** Re-evaluated and refined Turkish phrasing across tooltips, contextual hints, status messages, Help guide, and README to eliminate literal translations (e.g., replacing *"tepeye yapışmadan"* with *"en parlak noktaya kaymadan tam tıkladığınız pikseli örnekleyin"*, *"Kement Koru"* with *"Koruma Kementi"*, *"Düzelt (Spot Touch-Up)"* with *"Leke Düzelt (Anında Onarım)"*, *"Orijinal (Geri Boyama)"* with *"Orijinali Geri Getir"*, *"çıktıyı değiştirmeyen"* with *"kaydedilen fotoğrafı etkilemeyen"*, and *"atomik"* with *"güvenle"*), and localized the `Pan` shortcut badge (`Boşluk / H`) in the Help modal.
+
+---
+
 ## [0.5.0] - 2026-12-30
 
 ### Added

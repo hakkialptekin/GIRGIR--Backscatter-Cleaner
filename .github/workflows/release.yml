@@ -83,7 +83,7 @@ jobs:
       - name: Build Girgir-Setup.exe Windows Installer (Inno Setup)
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.5.0" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.5.1" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
@@ -93,7 +93,7 @@ jobs:
       - name: Create versioned Girgir-Windows-Portable.zip backup and release notes
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.5.0" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.5.1" }
           $zipName = "dist/Girgir-v$ver-Windows-Portable.zip"
           $notesSrc = "release_notes/Girgir-v$ver-Changes.txt"
           $notesDist = "dist/Girgir-v$ver-Changes.txt"
@@ -115,6 +115,11 @@ jobs:
           - **``Girgir-v$ver-Windows-Portable.zip``** — Kurulumsuz taşınabilir sürüm.
           - **``Girgir-v$ver-Changes.txt``** — Düz metin değişiklik notları.
 
+          ### İndirme / Download (macOS Apple Silicon — Beta / İmzasız Beta)
+          - **``Girgir-v$ver-macOS-arm64-Beta.dmg``** — Apple Silicon (M1/M2/M3/M4, macOS 12+) için **Beta** sürüm.
+          - *(TR)* Bu macOS sürümü şu anda **Beta** aşamasındadır ve Apple Developer ID ile imzalanmamıştır. `Girgir.app` dosyasını **Applications** klasörüne sürükledikten sonra ilk açılışta Gatekeeper uyarısı alırsanız Terminal'de bir kez şu komutu çalıştırın: `xattr -cr /Applications/Girgir.app` (veya **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç**).
+          - *(EN)* This macOS build is currently **Beta** and unsigned (no Apple Developer ID yet). After dragging `Girgir.app` into **Applications**, if macOS Gatekeeper blocks first launch, run once in Terminal: `xattr -cr /Applications/Girgir.app` (or allow it via **System Settings → Privacy & Security → Open Anyway**).
+
           ---
 
           "@
@@ -124,7 +129,7 @@ jobs:
           Copy-Item "THIRD_PARTY_LICENSES.md" -Destination "dist/Girgir/THIRD_PARTY_LICENSES.md"
           Compress-Archive -Path "dist/Girgir" -DestinationPath $zipName -Force
 
-      - name: Upload workflow artifacts
+      - name: Upload Windows workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Girgir-Windows-Builds
@@ -132,15 +137,153 @@ jobs:
             dist/Girgir-Setup.exe
             dist/Girgir-v*-Windows-Portable.zip
             dist/Girgir-v*-Changes.txt
+            dist/release-notes.md
 
-      - name: Attach Installer, Portable ZIP & Change Notes to GitHub Release (on v* tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+  build-macos:
+    needs: test
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install runtime, test dependencies, and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run automated tests on Apple Silicon
+        env:
+          PYTHONPATH: src
+        run: pytest -v
+
+      - name: Inject build-time GitHub repo and optional Donate/Feedback URLs
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          DONATE_ENDPOINT: ${{ vars.BACKSCATTER_DONATE_URL }}
+          FEEDBACK_ENDPOINT: ${{ vars.BACKSCATTER_FEEDBACK_URL }}
+        run: |
+          cat <<EOF > src/backscatter_cleaner/_build_config.py
+          GITHUB_REPO = "${REPO_SLUG}"
+          DONATE_URL = "${DONATE_ENDPOINT}"
+          FEEDBACK_URL = "${FEEDBACK_ENDPOINT}"
+          EOF
+
+      - name: Ensure bundled u2netp.onnx subject-protection model exists
+        run: |
+          mkdir -p bundled_models
+          dst="bundled_models/u2netp.onnx"
+          if [ ! -f "$dst" ] || [ "$(wc -c < "$dst")" -lt 4000000 ]; then
+            curl -fL "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx" -o "$dst"
+          fi
+          if [ "$(wc -c < "$dst")" -lt 4000000 ]; then
+            echo "Failed to fetch valid bundled u2netp.onnx" >&2
+            exit 1
+          fi
+
+      - name: Ensure macOS icon exists
+        run: |
+          if [ ! -f "packaging/girgir.icns" ]; then
+            python packaging/generate_icon.py
+          fi
+
+      - name: Build Girgir.app bundle (arm64)
+        run: pyinstaller --clean --noconfirm packaging/Girgir-macOS.spec
+
+      - name: Verify bundled assets, ad-hoc sign, and smoke-test Girgir.app
+        run: |
+          test -x "dist/Girgir.app/Contents/MacOS/Girgir"
+          if [ ! -f "dist/Girgir.app/Contents/Frameworks/bundled_models/u2netp.onnx" ] && [ ! -f "dist/Girgir.app/Contents/Resources/bundled_models/u2netp.onnx" ]; then
+            echo "Bundled u2netp.onnx missing from Girgir.app" >&2
+            exit 1
+          fi
+          if [ ! -f "dist/Girgir.app/Contents/Frameworks/THIRD_PARTY_LICENSES.md" ] && [ ! -f "dist/Girgir.app/Contents/Resources/THIRD_PARTY_LICENSES.md" ]; then
+            echo "THIRD_PARTY_LICENSES.md missing from Girgir.app" >&2
+            exit 1
+          fi
+          codesign --force --deep --sign - "dist/Girgir.app"
+          codesign --verify --verbose=2 "dist/Girgir.app"
+          "dist/Girgir.app/Contents/MacOS/Girgir" --smoke-test
+
+      - name: Package macOS Apple Silicon Beta DMG
+        run: |
+          REF_NAME="${{ github.ref_name }}"
+          if [[ "$REF_NAME" =~ ^v(.+)$ ]]; then
+            VER="${BASH_REMATCH[1]}"
+          else
+            VER="0.5.1"
+          fi
+          STAGE="dist/dmg_stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto "dist/Girgir.app" "$STAGE/Girgir.app"
+          ln -s /Applications "$STAGE/Applications"
+          cp "README.md" "$STAGE/OKU_BENI_README.md"
+          cp "LICENSE" "$STAGE/LICENSE"
+          cp "THIRD_PARTY_LICENSES.md" "$STAGE/THIRD_PARTY_LICENSES.md"
+          if [ -f "release_notes/Girgir-v${VER}-Changes.txt" ]; then
+            cp "release_notes/Girgir-v${VER}-Changes.txt" "$STAGE/CHANGES.txt"
+          fi
+          cat <<EOF > "$STAGE/MACOS_BETA_INSTALL.txt"
+          Girgir v${VER} — macOS Apple Silicon (BETA / Unsigned)
+          ======================================================
+
+          [Turkce]
+          Bu macOS Apple Silicon (M1/M2/M3/M4, macOS 12+) surumu su anda BETA asamasindadir
+          ve Apple Developer ID ile imzalanmamistir.
+
+          Kurulum:
+          1. Girgir.app uygulamasini Applications klasorune surukleyin.
+          2. Ilk acilista Gatekeeper "dogrulanamiyor / hasarli" uyarisi verirse Terminal'de
+             bir kez su komutu calistirin:
+               xattr -cr /Applications/Girgir.app
+             (Alternatif: Sistem Ayarlari -> Gizlilik ve Guvenlik -> Yine de Ac)
+          3. Uygulamayi acin ve sag panelden LaMa modelini (~208 MB) bir kez indirin.
+
+          [English]
+          This macOS Apple Silicon (M1/M2/M3/M4, macOS 12+) build is currently in BETA
+          and unsigned (no Apple Developer ID notarization yet).
+
+          Install:
+          1. Drag Girgir.app into Applications.
+          2. If Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once
+             in Terminal:
+               xattr -cr /Applications/Girgir.app
+             (Or allow via System Settings -> Privacy & Security -> Open Anyway.)
+          3. Launch Girgir and click "Download LaMa Model (~208 MB)" once in the sidebar.
+          EOF
+          DMG="dist/Girgir-v${VER}-macOS-arm64-Beta.dmg"
+          hdiutil create -volname "Girgir v${VER} (Beta)" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+
+      - name: Upload macOS workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Girgir-macOS-Builds
+          path: |
+            dist/Girgir-v*-macOS-arm64*.dmg
+
+  publish-release:
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows & macOS build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Attach Windows & macOS Beta Assets to GitHub Release (on v* tag)
         uses: softprops/action-gh-release@v2
         with:
           name: Gırgır ${{ github.ref_name }}
-          body_path: dist/release-notes.md
+          body_path: release_assets/release-notes.md
           generate_release_notes: true
           files: |
-            dist/Girgir-Setup.exe
-            dist/Girgir-v*-Windows-Portable.zip
-            dist/Girgir-v*-Changes.txt
+            release_assets/Girgir-Setup.exe
+            release_assets/Girgir-v*-Windows-Portable.zip
+            release_assets/Girgir-v*-macOS-arm64*.dmg
+            release_assets/Girgir-v*-Changes.txt

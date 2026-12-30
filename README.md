@@ -12,36 +12,36 @@ Varsayılan arayüz dili **Türkçe (`TR`)** olarak açılır; sağ üst köşed
 
 ### Özellikler
 - **Çok Ölçekli Backscatter Tespiti:** 3 ölçekli gölge-dengelemeli yerel medyan filtresi, yoğun partikül için iki aşamalı kurtarma, kırmızı kanal sualtı SNR birleştirmesi, otomatik flaş tonu kalibrasyonu, kenar/çizgi bastırma ve dönmeye duyarsız şekil filtreleriyle ince tozdan büyük bulanık lekelere kadar partikülleri ayırır; batık, mercan ve yüksek ISO dokusunu korur.
-- **Maske Katmanı Renkleri (`O`):** Kırmızı, Camgöbeği (Cyan), Neon Yeşil ve saf Siyah-Beyaz maske görünümleri arasında geçiş yapın; sıcak mercanlarda ve bulanık suda seçimi netleştirir, 5× Damlalık büyütecine de yansır ve tercihiniz hatırlanır.
-- **Tek Tıkla Özneyi Koru (`S`), Kement Koru (`L`) ve Leke Kaldır (`Alt + Tık`):** Yerleşik `u2netp.onnx` (~4,4 MB, Apache-2.0) modeliyle özneyi otomatik koruyun, **Kement Koru (`L`)** ile karmaşık şekilleri poligon veya serbest çizimle çevreleyin, maskede **`Alt + Tık`** yaparak istenmeyen tüm bağlı lekeyi yeşil iz bırakmadan anında kaldırın.
-- **Partikül Seç — Damlalık (`I`) ve Hariç Tutma (`Shift + Tık`):** Tek bir backscatter noktasına tıklayarak karedeki benzer tüm lekeleri otomatik seçer; `Shift + Tık` ile balık benekleri, kum taneleri veya kabarcıkları hariç tutar, `Alt + Tık` ile tepeye yapışmadan tam pikseli örnekler.
-- **Leke Bul (`V`), Yan Yana Görünüm ve Yakınlaştırma Haritası:** Temizleme sonrası çıktıyı değiştirmeyen yüksek kontrastlı **Leke Bul (`V`)** katmanıyla (`4×–32×` kazanç) gözden kaçan nokta ve haleleri yakalayın; **Karşılaştır** (sürgülü) yanında senkronize **Yan Yana (2-Up)** görünümünü kullanın; **%150 ve üzeri** yakınlaştırmada sağ üstteki **Yakınlaştırma Haritası (Minimap)** üzerinden tıklayıp sürükleyerek gezinin.
-- **Fırça Sertliği / Yumuşatma (`Shift + [ / ]`) ile Rötuş (`T` / `R`):** Temizlenen sonuç üzerinde **Düzelt (`T`)** ve **Orijinal (`R`)** fırçalarını `0–100%` yumuşatma/sertlik kontrolü, iç çekirdek imleci ve canlı önizlemeyle kullanın; hem maske hem rötuş düzenlemelerinde `Ctrl + Z` / `Ctrl + Y` (`Ctrl + Shift + Z`) desteklenir.
-- **Hibrit Hızlı Yapay Zeka Onarımı (`lama_fp32.onnx` + Telea + DirectML GPU):** Küçük lekeler ve düz suda dar-kırpma Telea + yerel ISO gren eşleştirmesi, büyük bokeh ve dokulu alanlarda `512×512` LaMa yapay zeka onarımı kullanır. Windows'ta `onnxruntime-directml` ile uyumlu GPU'larda otomatik hızlandırma (ve otomatik CPU yedekleme) sağlar; maskelenmemiş pikseller birebir orijinal kalır.
-- **Gerçek Lightroom "Edit In → Gırgır" Dönüşü & Son Açılanlar:** Büyük 16-bit TIFF dosyaları doğrudan diskten açılır ve **Fotoğraf Aç `▾`** altındaki **Son Açılanlar** listesinde (küçük önizlemeli, en fazla 10 kayıt) saklanır. Bir dosya argümanıyla açıldığında **Orijinal dosyanın üzerine kaydet** seçeneği (`-Edit` dosyalarında otomatik işaretli) ile **`Ctrl + S`** orijinal dosyayı 16-bit derinlik, ICC profili, XMP (`700`), IPTC (`33723`) ve EXIF metadata korunarak atomik olarak günceller; **`Ctrl + Shift + S`** her zaman Farklı Kaydet açar.
+- **Maske Renkleri (`O`):** Kırmızı, Camgöbeği (Cyan), Neon Yeşil ve Siyah-Beyaz maske görünümleri arasında geçiş yapın; turuncu/kırmızı mercanlarda ve bulanık suda seçimi netleştirir, 5× Damlalık büyütecine de yansır ve tercihiniz hatırlanır.
+- **Tek Tıkla Özneyi Koru (`S`), Koruma Kementi (`L`) ve Leke Kaldır (`Alt + Tık`):** Yerleşik `u2netp.onnx` (~4,4 MB, Apache-2.0) modeliyle özneyi otomatik koruyun, **Koruma Kementi (`L`)** ile karmaşık şekilleri çokgen veya serbest çizimle çevreleyin, maskede **`Alt + Tık`** yaparak istenmeyen lekenin tamamını yeşil iz bırakmadan doğrudan maskeden çıkarın.
+- **Partikül Seç — Damlalık (`I`) ve Hariç Tutma (`Shift + Tık`):** Tek bir backscatter noktasına tıklayarak karedeki benzer tüm lekeleri otomatik seçer; `Shift + Tık` ile balık benekleri, kum taneleri veya kabarcıkları hariç tutar, `Alt + Tık` ile en parlak noktaya kaymadan tam tıkladığınız pikseli örnekler.
+- **Leke Bul (`V`), Yan Yana Görünüm ve Gezinme Haritası:** Temizleme sonrasında kaydedilen fotoğrafı etkilemeyen yüksek kontrastlı **Leke Bul (`V`)** önizlemesiyle (`4×–32×` kontrast şiddeti) gözden kaçan nokta ve haleleri yakalayın; **Karşılaştır** (sürgülü) yanında eşzamanlı **Yan Yana (2-Up)** görünümünü kullanın; **%150 ve üzeri** yakınlaştırmada sağ üstteki **Gezinme Haritası (Minimap)** üzerinden tıklayıp sürükleyerek gezinin.
+- **Fırça Sertliği / Yumuşatma (`Shift + [ / ]`) ile Rötuş (`T` / `R`):** Temizlenen sonuç üzerinde **Leke Düzelt (`T`)** ve **Orijinali Geri Getir (`R`)** fırçalarını `%0–100` yumuşatma/sertlik kontrolü, iç çekirdek imleci ve canlı önizlemeyle kullanın; hem maske hem rötuş düzenlemelerinde `Ctrl + Z` / `Ctrl + Y` (`Ctrl + Shift + Z`) desteklenir.
+- **Hibrit Hızlı Yapay Zeka Onarımı (`lama_fp32.onnx` + Telea + DirectML GPU):** Küçük lekeler ve düz suda dar-kırpma Telea + yerel ISO gren eşleştirmesi, büyük bokeh ve dokulu alanlarda `512×512` LaMa yapay zeka onarımı kullanır. Windows'ta `onnxruntime-directml` ile uyumlu GPU'larda otomatik hızlandırma (ve otomatik CPU geçişi) sağlar; maskelenmemiş pikseller birebir orijinal kalır.
+- **Gerçek Lightroom "Edit In → Gırgır" Dönüşü & Son Açılanlar:** Büyük 16-bit TIFF dosyaları doğrudan diskten açılır ve **Fotoğraf Aç `▾`** altındaki **Son Açılanlar** listesinde (küçük önizlemeli, en fazla 10 kayıt) saklanır. Doğrudan bir fotoğrafla açıldığında **Orijinal dosyanın üzerine kaydet** seçeneği (`-Edit` dosyalarında otomatik işaretli) ile **`Ctrl + S`** orijinal dosyayı 16-bit derinlik, ICC profili, XMP (`700`), IPTC (`33723`) ve EXIF bilgileri korunarak güvenle günceller; **`Ctrl + Shift + S`** her zaman Farklı Kaydet açar.
 - **Yerel Masaüstü Deneyimi ve Geniş Format Desteği:** `pywebview` tabanlı bağımsız pencere, yerel **Aç / Farklı Kaydet** kutuları, **Birlikte Aç → Gırgır**, 16-bit TIFF, PNG, JPEG (`jpg`/`jpeg`/`jpe`/`jfif`), WebP, AVIF, BMP ve JPEG 2000 (`jp2`/`j2k`) desteği.
-- **Otomatik Güncelleme Kontrolü ve ML Eğitim Desteği:** Her açılışta ücretsiz yapay zeka tespit modelini desteklemeye davet eden küçük, kapatılabilir bir bildirim kartı gösterilir. Paylaşılan öncesi/sonrası kopyalar en fazla 2400 px boyutuna küçültülür, GPS ve kamera teknik verileri yerel olarak silinir; anonim veya telif bilgisi korunarak **Teşekkürler** listesine eklenerek katkı verilebilir.
+- **Otomatik Güncelleme Kontrolü ve ML Eğitim Desteği:** Her açılışta ücretsiz yapay zeka tespit modelini desteklemeye davet eden küçük, kapatılabilir bir bildirim kartı gösterilir. Paylaşılan öncesi/sonrası kopyalar en fazla 2400 px boyutuna küçültülür, GPS ve kamera teknik verileri bilgisayarınızda silinir; anonim veya telif bilgisi korunarak **Teşekkürler** listesine eklenerek katkı verilebilir.
 
 ### Araçlar Rehberi
 
 | Araç / Özellik | Kısayol | Açıklama |
 | :--- | :--- | :--- |
-| **Kaydır (Pan)** | `H` / `Boşluk` | Yakınlaştırılmış görünümde fotoğrafı serbestçe sürükleyip gezinin. `Kement Koru` dahil tüm araçlarda `Boşluk` basılı tutularak geçici olarak kaydırma yapılır. |
-| **Partikül Seç (Damlalık)** | `I` | Bir backscatter noktasına tıklayarak renk, parlaklık ve boyuta göre benzer tüm lekeleri otomatik maskeler. **`Shift + Tık`** ile yanlış eşleşenleri (balık beneği, kum, kabarcık) hariç tutar; **`Alt + Tık`** ile tepeye yapışmadan tam pikseli örnekler. 5× büyüteç aktif maske rengini gösterir. |
-| **Özneyi Koru (Yapay Zeka)** | `S` | Yerleşik U²-Net modeliyle dalgıç veya deniz canlıları üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur (~350 ms, CPU). |
+| **Kaydır (Pan)** | `H` / `Boşluk` | Yakınlaştırılmış görünümde fotoğrafı serbestçe sürükleyip gezinin. `Koruma Kementi` dahil tüm araçlarda `Boşluk` basılı tutularak geçici olarak kaydırma yapılır. |
+| **Partikül Seç (Damlalık)** | `I` | Bir backscatter noktasına tıklayarak renk, parlaklık ve boyuta göre benzer tüm lekeleri otomatik maskeler. **`Shift + Tık`** ile yanlış eşleşenleri (balık beneği, kum, kabarcık) hariç tutar; **`Alt + Tık`** ile en parlak noktaya kaymadan tam tıkladığınız pikseli örnekler. 5× büyüteç aktif maske rengini gösterir. |
 | **Koruma Fırçası** | `P` | Balık gözü, ince mercan uçları, kabarcık veya batık detaylarını yeşil boyayla temizleme dışında bırakır. |
-| **Kement Koru (Poligon / Serbest)** | `L` | Karmaşık özne sınırlarını tek hamlede korur: **Tıklayarak** poligon köşeleri bırakın (ilk noktaya yaklaşınca parlayan halka ile kapanır) veya **sürükleyerek** serbest kement çizin. `Enter` / çift tık kapatır, `Backspace` son köşeyi geri alır, `Esc` iptal eder, `Boşluk` çizim sırasında kaydırır. |
-| **Tek Tıkla Leke Kaldır** | `Alt + Tık` (Maske) | Maske görünümünde (Damlalık dışındaki araçlarda) bir lekeye `Alt + Tık` yaparak tüm bağlı maske bileşenini yeşil iz bırakmadan gizli olarak kaldırır (+1 px hale önleyici genişletmeyle). `Ctrl + Z` ile geri alınır, **Silgi (`E`)** ile temizlenebilir. |
-| **Maske Katmanı Renkleri** | `O` | *Maske Ayarları* panelinden veya `O` tuşuyla **Kırmızı**, **Camgöbeği (Cyan)**, **Neon Yeşil** ve saf **Siyah-Beyaz** görünümler arasında geçiş yapar. Sıcak mercanlar ve bulanık su için idealdir; tercihiniz kaydedilir ve 5× büyüteçte de uygulanır. |
+| **Koruma Kementi (Çokgen / Serbest)** | `L` | Karmaşık özne sınırlarını tek hamlede korur: **Tıklayarak** çokgen noktaları bırakın (ilk noktaya yaklaşınca parlayan halka ile kapanır) veya **sürükleyerek** serbest kement çizin. `Enter` / çift tık kapatır, `Backspace` son noktayı geri alır, `Esc` iptal eder, `Boşluk` çizim sırasında kaydırır. |
+| **Özneyi Koru (Yapay Zeka)** | `S` | Yerleşik U²-Net modeliyle dalgıç veya deniz canlıları üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur (~350 ms, CPU). |
 | **Ekleme Fırçası** | `A` | Otomatik tespitin gözden kaçırdığı partikül veya lekeleri kırmızı maskeye elle ekler. |
-| **Silgi** | `E` | **Koru (yeşil)**, **Ekle (kırmızı)**, **Kement Koru**, **Tek Tıkla Kaldır** ve **Özneyi Koru** katmanlarındaki elle/otomatik koruma ve ekleme izlerini siler. |
-| **Leke Bul (Kontrast Artırma)** | `V` | Temizleme sonrasında alt görünüm çubuğundan veya `V` ile açılan, **çıktıyı değiştirmeyen** yüksek kontrastlı görünüm (Lightroom *Visualize Spots* tarzı). Üst yüzen çubuktaki **`4×–32×`** kazanç sürgüsüyle kalan nokta ve haleleri kolayca fark edin. Sonrası, Karşılaştır ve Yan Yana görünümlerinde çalışır. |
-| **Düzelt (Spot Touch-Up)** | `T` | Temizleme sonrası **Sonrası**, **Karşılaştır** veya **Yan Yana** (sağ panel) görünümünde kalan tekil lekeleri bırakır bırakmaz anında onarır. **Sertlik** (`0–100%`, `Shift + [ / ]`) ile kenar yumuşatmasını ayarlayın. |
-| **Orijinal (Geri Boyama)** | `R` | Temizleme sonrası aşırı yumuşayan mercan, balık gözü veya doku üzerine orijinal pikselleri geri boyar. **Sertlik** (`0–100%`, `Shift + [ / ]`) iç kesikli çekirdek halkasıyla gösterilir; `0%` yumuşak geçiş, `100%` keskin kenar verir ve imleç halkasının dışına taşmaz. |
-| **Karşılaştır / Yan Yana (2-Up)** | `M` / Görünüm Çubuğu | **Karşılaştır** sürgülü perdeyle, **Yan Yana (2-Up)** ise senkronize kaydırma/yakınlaştırmalı iki panelle Öncesi/Sonrası gösterir. Yan Yana'da sağ panelde doğrudan `T` / `R` ile rötuş yaparken sol panelde ayna imleci görünür. |
-| **Yakınlaştırma Haritası (Minimap)** | `%150+` yakınlaştırma | `%150` ve üzeri yakınlaştırmada sağ üstte otomatik görünür; mavi çerçeve görünür alanı gösterir, tıklayıp sürükleyerek fotoğraf üzerinde hızla gezinebilirsiniz. |
+| **Silgi** | `E` | **Koruma Fırçası (yeşil)**, **Ekleme Fırçası (kırmızı)**, **Koruma Kementi**, **Tek Tıkla Leke Kaldırma** ve **Özneyi Koru** düzenlemelerini siler. |
+| **Tek Tıkla Leke Kaldır** | `Alt + Tık` (Maske) | Maske görünümünde (Damlalık dışındaki araçlarda) bir lekeye `Alt + Tık` yaparak lekenin tamamını yeşil iz bırakmadan doğrudan maskeden çıkarır (+1 px hale önleyici genişletmeyle). `Ctrl + Z` ile geri alınabilir, **Silgi (`E`)** ile yeniden maskelenebilir. |
+| **Maske Renkleri** | `O` | *Maske Ayarları* panelinden veya `O` tuşuyla **Kırmızı**, **Camgöbeği (Cyan)**, **Neon Yeşil** ve **Siyah-Beyaz** görünümler arasında geçiş yapar. Turuncu/kırmızı mercanlar ve bulanık su için idealdir; tercihiniz kaydedilir ve 5× büyüteçte de uygulanır. |
+| **Leke Bul (Kontrast Artırma)** | `V` | Temizleme sonrasında alt görünüm çubuğundan veya `V` ile açılan, **kaydedilen fotoğrafı etkilemeyen** yüksek kontrastlı önizleme (Lightroom *Visualize Spots* tarzı). Üst yüzen çubuktaki **`4×–32×`** kontrast şiddeti sürgüsüyle kalan nokta ve haleleri kolayca fark edin. Sonrası, Karşılaştır ve Yan Yana görünümlerinde çalışır. |
+| **Leke Düzelt (Anında Onarım)** | `T` | Temizleme sonrası **Sonrası**, **Karşılaştır** veya **Yan Yana** (sağ panel) görünümünde kalan tekil lekelerin üzerinden geçin; fareyi bıraktığınız anda onarılır. **Sertlik** (`%0–100`, `Shift + [ / ]`) ile kenar yumuşaklığını ayarlayın. |
+| **Orijinali Geri Getir** | `R` | Temizleme sonrası aşırı yumuşayan mercan, balık gözü veya dokulara orijinal pikselleri geri getirir. **Sertlik** (`%0–100`, `Shift + [ / ]`) iç kesikli çekirdek halkasıyla gösterilir; `%0` yumuşak geçiş, `%100` keskin kenar verir ve imleç halkasının dışına taşmaz. |
+| **Karşılaştır / Yan Yana (2-Up)** | `M` / Görünüm Çubuğu | **Karşılaştır** sürgülü perdeyle, **Yan Yana (2-Up)** ise eşzamanlı kaydırma/yakınlaştırmalı iki panelle Öncesi/Sonrası gösterir. Yan Yana'da sağ panelde doğrudan `T` / `R` ile rötuş yaparken sol panelde ayna imleci görünür. |
+| **Gezinme Haritası (Minimap)** | `%150+` yakınlaştırma | `%150` ve üzeri yakınlaştırmada sağ üstte otomatik görünür; mavi çerçeve görünür alanı gösterir, tıklayıp sürükleyerek fotoğraf üzerinde hızla gezinebilirsiniz. |
 | **Son Açılan Fotoğraflar** | `Fotoğraf Aç ▾` | Yerel olarak açılan son 10 fotoğrafı küçük önizleme, boyut ve format bilgisiyle saklar; diskten silinen dosyaları otomatik temizler. |
-| **Lightroom Geri Kaydetme** | `Ctrl + S` / `Ctrl + Shift + S` | Dosya argümanıyla (ör. Lightroom *Edit In → Gırgır*) açıldığında alt çubukta **Orijinal dosyanın üzerine kaydet** kutusu görünür (`-Edit` dosyalarında otomatik açıktır). Atomik geçici dosya ve `exiftool`/native TIFF XMP (`700`) + IPTC (`33723`) + EXIF korumasıyla güvenle üzerine yazar. |
+| **Lightroom Geri Kaydetme** | `Ctrl + S` / `Ctrl + Shift + S` | Doğrudan bir fotoğrafla (ör. Birlikte Aç veya Lightroom *Edit In → Gırgır*) açıldığında alt çubukta **Orijinal dosyanın üzerine kaydet** kutusu görünür (`-Edit` dosyalarında otomatik açıktır). Geçici dosya ve `exiftool`/native TIFF XMP (`700`) + IPTC (`33723`) + EXIF korumasıyla güvenle üzerine yazar. |
 
 ### Kurulum ve Güncelleme (Windows)
 
@@ -56,13 +56,26 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 
 **Güncelleme:** Yeni bir sürüm yayınlandığında Gırgır sağ panelde bildirim gösterir. **Şimdi Güncelle** düğmesine tıkladığınızda yeni sürüm uygulama içinde indirilir, doğrulanır, mevcut kurulumun üzerine sessizce güncellenir ve Gırgır otomatik yeniden başlatılır; indirdiğiniz yapay zeka modelleri ve ayarlarınız aynen korunur.
 
+### Kurulum (macOS Apple Silicon — Beta)
+
+> **Not:** macOS Apple Silicon (M1/M2/M3/M4, macOS 12+) sürümü şu anda **Beta** aşamasındadır ve Apple Developer ID ile **imzalanmamıştır**.
+
+1. **[Releases (Sürümler)](../../releases/latest)** sayfasından **`Girgir-v<sürüm>-macOS-arm64-Beta.dmg`** dosyasını indirin.
+2. İmajı açıp **`Girgir.app`** uygulamasını **`Applications`** klasörüne sürükleyin.
+3. İlk açılışta Gatekeeper *"Apple doğrulayamıyor"* veya *"hasarlı"* uyarısı gösterirse Terminal'de bir kez şu komutu çalıştırın:
+   ```bash
+   xattr -cr /Applications/Girgir.app
+   ```
+   *(Alternatif: **Sistem Ayarları → Gizlilik ve Güvenlik → Yine de Aç**.)*
+4. Uygulamayı açıp sağ paneldeki **"LaMa Modelini İndir (~208 MB)"** düğmesine bir kez basın. *(Uygulama içi tek tıkla güncelleme şimdilik Windows'a özeldir; macOS'ta bildirim Releases sayfasını açar.)*
+
 ### Kullanım
 
 1. Sualtı fotoğrafınızı pencereye sürükleyip bırakın, **Fotoğraf Aç (`Ctrl + O`)** ile diskten seçin, **Fotoğraf Aç `▾`** menüsünden son açtığınız fotoğrafa dönün veya Windows'ta **Birlikte Aç → Gırgır** / Lightroom **Edit In** ile açın.
-2. **Maskeyi hazırlayın:** Otomatik tespitte **Hassasiyet** ayarını kullanın ya da **Partikül Seç (`I`)** ile benzer lekeleri yakalayın (`Shift + Tık` hariç tut). Sıcak mercanlarda **`O`** ile maske rengini değiştirin; yanlış tekil bir lekeyi **`Alt + Tık`** ile anında kaldırın.
-3. **Özneyi koruyun:** **Özneyi Koru (`S`)**, **Kement Koru (`L`)** veya **Koru (`P`)** fırçasıyla hassas alanları koruma altına alın.
-4. **Temizleyin ve ince rötuş yapın:** **Temizle** düğmesine basın; **Karşılaştır** veya **Yan Yana (2-Up)** görünümünde inceleyin. **Leke Bul (`V`)** ile gözden kaçan noktaları görün, **Düzelt (`T`)** ve **Orijinal (`R`)** fırçalarıyla (`Shift + [ / ]` sertlik) son dokunuşları yapın.
-5. **Kaydedin:** **`Ctrl + S`** veya **Kaydet** ile dışa aktarın (Lightroom `-Edit` dosyalarında kutu işaretliyken atomik olarak üzerine kaydeder; **`Ctrl + Shift + S`** her zaman Farklı Kaydet açar).
+2. **Maskeyi hazırlayın:** Otomatik tespitte **Hassasiyet** ayarını kullanın ya da **Partikül Seç (`I`)** ile benzer lekeleri yakalayın (`Shift + Tık` hariç tut). Turuncu/kırmızı mercanlarda **`O`** ile maske rengini değiştirin; yanlış tekil bir lekeyi **`Alt + Tık`** ile anında maskeden çıkarın.
+3. **Özneyi koruyun:** **Koruma Fırçası (`P`)**, **Koruma Kementi (`L`)** veya **Özneyi Koru (`S`)** ile hassas alanları koruma altına alın.
+4. **Temizleyin ve ince rötuş yapın:** **Temizle** düğmesine basın; **Karşılaştır** veya **Yan Yana (2-Up)** görünümünde inceleyin. **Leke Bul (`V`)** ile gözden kaçan noktaları görün, **Leke Düzelt (`T`)** ve **Orijinali Geri Getir (`R`)** fırçalarıyla (`Shift + [ / ]` sertlik) son dokunuşları yapın.
+5. **Kaydedin:** **`Ctrl + S`** veya **Kaydet** ile dışa aktarın (Lightroom `-Edit` dosyalarında kutu işaretliyken orijinal dosyanın üzerine güvenle kaydeder; **`Ctrl + Shift + S`** her zaman Farklı Kaydet açar).
 6. *(İsteğe bağlı)* Açılış bildirim kartından, dışa aktarma sonrası pencereden veya üst çubuktaki **Geliştirmeye Destek Ol** bölümünden öncesi/sonrası fotoğraflarınızı paylaşarak ücretsiz yapay zeka modelinin eğitimine katkıda bulunabilirsiniz.
 
 ### Klavye Kısayolları
@@ -73,19 +86,19 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 | `Ctrl + S` | Kaydet *(Lightroom üzerine kaydetme açıksa orijinalin üzerine yazar)* |
 | `Ctrl + Shift + S` | Her zaman Farklı Kaydet aç |
 | `Ctrl + 0` / `Ctrl + 1` *(veya `0` / `1`)* | Ekrana sığdır / %100 yakınlaştır |
-| `S` | Özneyi Koru (yerleşik U²-Net modeli ile otomatik yeşil koruma maskesi) |
 | `I` | Partikül Seç (damlalık — benzer tüm lekeleri işaretle) |
 | `Shift + Tık` (`I` aktifken) | Hariç Tutma Damlalığı (balık beneği, kum veya kabarcığı dışla) |
-| `Alt + Tık` (`I` aktifken) | Tam piksel örnekle (tepeye yapışma kapalı) |
-| `Alt + Tık` (Maske görünümünde) | Bağlı maske lekesini tek tıkla kaldır |
+| `Alt + Tık` (`I` aktifken) | Tam tıklanan pikseli örnekle (en parlak noktaya kaymadan) |
 | `P` | Koruma Fırçası (yeşil — batık, balık gözü ve mercanı koru) |
-| `L` | Kement Koru (poligon tıklama / serbest sürükleme; `Enter`/çift tık kapat, `Backspace` geri, `Esc` iptal) |
-| `O` | Maske rengini değiştir (Kırmızı → Cyan → Neon Yeşil → Siyah-Beyaz) |
-| `V` | Leke Bul (çıktıyı değiştirmeyen kontrast artırma görünümü) |
+| `L` | Koruma Kementi (çokgen tıklama / serbest sürükleme; `Enter`/çift tık kapat, `Backspace` geri, `Esc` iptal) |
+| `S` | Özneyi Koru (yerleşik U²-Net modeliyle otomatik yeşil koruma maskesi) |
 | `A` | Ekleme Fırçası (kırmızı — gözden kaçan lekeleri ekle) |
-| `E` | Silgi (elle ve otomatik eklenen maske izlerini sil) |
+| `E` | Silgi (elle ve otomatik eklenen maske ve koruma düzenlemelerini sil) |
+| `Alt + Tık` (Maske görünümünde) | Tek tıkla lekeyi maskeden çıkar |
+| `O` | Maske rengini değiştir (Kırmızı → Cyan → Neon Yeşil → Siyah-Beyaz) |
+| `V` | Leke Bul (kaydedilen fotoğrafı etkilemeyen kontrast artırma önizlemesi) |
 | `T` | Leke Düzelt (temizlenmiş fotoğrafta tekil lekeleri anında onar) |
-| `R` | Orijinali Geri Getir (aşırı temizlenen alana orijinal pikselleri boya) |
+| `R` | Orijinali Geri Getir (aşırı temizlenen alana orijinal pikselleri geri getir) |
 | `M` | Maskeyi Düzenle / Karşılaştır geçişi |
 | `Boşluk` / `H` | Görüntüyü kaydır |
 | `[` / `]` · `Ctrl + Tekerlek` | Fırça boyutunu küçült / büyüt |
@@ -100,7 +113,7 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 **Kısa Vade**
 - **Makine Öğrenmesi Destekli Backscatter Tespit Modeli (`ONNX`):** Topluluk tarafından paylaşılan gerçek öncesi/sonrası sualtı fotoğraflarıyla hafif bir segmentasyon modeli eğiterek batık, mercan, kabarcık ve balık gözlerini partikülden çok daha az ayarla ayırmak.
 - **Toplu İşlem (Batch) Kuyruğu:** Bir dalış günündeki birden fazla fotoğrafı sıraya ekleyip art arda temizleme ve dışa aktarma.
-- **macOS Apple Silicon (`.dmg`) Sürümü:** Şimdilik ertelendi; sonraki sürümlerde GitHub Actions üzerinden yerel derleme ve kurulum paketi eklenecektir.
+- **macOS Apple Silicon (`.dmg`) Sürümü (Beta):** `v0.5.1` ile imzasız **Beta** olarak eklendi; sonraki sürümlerde Apple Developer notarizasyonu ve tam macOS arayüz cilası planlanmaktadır.
 
 **Orta ve Uzun Vade**
 - **Adobe Lightroom Classic Eklentisi:** Sağ tıkla doğrudan *"Gırgır ile Düzenle"* entegrasyonu ve otomatik yığınlama.
@@ -122,7 +135,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pytest.exe -v
 ```
 
-**Yeni Sürüm Yayınlama (Geliştirici):** `v` ile başlayan bir etiket (ör. `v0.5.0`) oluşturup GitHub'da yeni bir Release yayınladığınızda, GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) tüm testleri çalıştırır; **`Girgir-Setup.exe`** (Inno Setup) ve **`Girgir-v<sürüm>-Windows-Portable.zip`** dosyalarını otomatik olarak derleyip Release sayfasına ekler.
+**Yeni Sürüm Yayınlama (Geliştirici):** `v` ile başlayan bir etiket (ör. `v0.5.1`) oluşturup GitHub'da yeni bir Release yayınladığınızda, GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) tüm testleri çalıştırır; **`Girgir-Setup.exe`** (Inno Setup), **`Girgir-v<sürüm>-Windows-Portable.zip`** ve **`Girgir-v<sürüm>-macOS-arm64-Beta.dmg`** (Beta, imzasız) dosyalarını otomatik olarak derleyip Release sayfasına ekler.
 
 ### Lisans
 - **Gırgır:** MIT Lisansı — © 2026 **Hakkı Alp Tekin** — ayrıntılar için [`LICENSE`](LICENSE).
@@ -154,13 +167,13 @@ The default interface language is **Turkish (`TR`)**; click **`TR | EN`** in the
 | :--- | :--- | :--- |
 | **Pan** | `H` / `Space` | Drag freely around zoomed images. Holding `Space` temporarily switches to Pan inside any tool, including mid-polygon Lasso drawing. |
 | **Pick Spot (Eyedropper)** | `I` | Click a backscatter speck to match all similar spots by luminance jump, strobe tint, background brightness, and size. **`Shift + Click`** adds negative exclusions (fish spots, sand, bubbles); **`Alt + Click`** samples the exact pixel without snapping. The 5× loupe mirrors the active mask color. |
-| **Auto-Protect Subject (AI)** | `S` | Generates an editable green Protect mask over divers and marine life using bundled `u2netp.onnx` (~350 ms on CPU). |
 | **Protect Brush** | `P` | Paint green over fish eyes, delicate coral tips, bubbles, or wreck details to keep them strictly untouched. |
 | **Lasso Protect (Polygon / Freehand)** | `L` | Trace complex subjects in one pass: **click** to drop polygon vertices (glowing snap ring closes on the first vertex) or **drag** to draw freehand. `Enter` / double-click commits, `Backspace` removes the last vertex, `Esc` cancels, and `Space` pans mid-polygon. |
-| **Click-to-Remove Blob** | `Alt + Click` (Mask) | In Mask view (any tool except Eyedropper), `Alt + Click` a masked speck or blob to remove the entire connected component cleanly into a hidden exclusion layer (+1 px anti-fringe dilation, zero leftover green blotches). Undoable via `Ctrl + Z` and erasable via **Eraser (`E`)**. |
-| **Mask Overlay Colors** | `O` | Switch between **Red**, **Cyan**, **Neon Green**, and **Pure B&W** mask views from *Mask Controls* or by pressing `O`. Remembered across launches and mirrored inside the 5× Eyedropper Loupe. |
+| **Auto-Protect Subject (AI)** | `S` | Generates an editable green Protect mask over divers and marine life using bundled `u2netp.onnx` (~350 ms on CPU). |
 | **Add Brush** | `A` | Paint red over missed backscatter specks or blobs to include them in healing. |
 | **Eraser** | `E` | Erase strokes across Protect (green), Add (red), Lasso, Click-to-Remove exclusions, and Auto-Protect masks. |
+| **Click-to-Remove Blob** | `Alt + Click` (Mask) | In Mask view (any tool except Eyedropper), `Alt + Click` a masked speck or blob to remove the entire connected component cleanly into a hidden exclusion layer (+1 px anti-fringe dilation, zero leftover green blotches). Undoable via `Ctrl + Z` and erasable via **Eraser (`E`)**. |
+| **Mask Overlay Colors** | `O` | Switch between **Red**, **Cyan**, **Neon Green**, and **Pure B&W** mask views from *Mask Controls* or by pressing `O`. Remembered across launches and mirrored inside the 5× Eyedropper Loupe. |
 | **Speck Finder (Contrast Boost)** | `V` | Non-destructive Lightroom *Visualize Spots*-style high-pass contrast view on After, Compare, and 2-Up views with a live **`4×–32×`** gain slider in the floating context pill. Never alters exported images. |
 | **Touch-Up (Spot Heal)** | `T` | Paint directly over leftover specks in After, Compare, or 2-Up (right pane) view to heal them immediately on release. Adjust **Hardness** (`0–100%`, `Shift + [ / ]`) to control edge feathering. |
 | **Restore Original** | `R` | Paint original unhealed pixels back onto over-healed coral, eyes, or textures. **Hardness** (`0–100%`, `Shift + [ / ]`) shows an inner dashed core ring — `0%` feathers smoothly across the full radius, `100%` gives a crisp 1-px edge with zero bleed outside the cursor. |
@@ -181,6 +194,19 @@ No Python, command line, or extra tools required:
 *(A no-install portable archive, **`Girgir-v<ver>-Windows-Portable.zip`**, is also available on the Releases page.)*
 
 **Updates:** When a new release is published, Gırgır displays a banner in the right panel. Click **Update Now** to download, verify, silently install in place, and automatically relaunch Gırgır — your downloaded AI models and settings stay intact.
+
+### Installation (macOS Apple Silicon — Beta)
+
+> **Note:** The macOS Apple Silicon (M1/M2/M3/M4, macOS 12+) build is currently in **Beta** and **unsigned** (no Apple Developer ID notarization yet).
+
+1. Download **`Girgir-v<ver>-macOS-arm64-Beta.dmg`** from the **[Releases](../../releases/latest)** page.
+2. Open the DMG and drag **`Girgir.app`** into **`Applications`**.
+3. If macOS Gatekeeper blocks first launch (*"Apple cannot verify..."* or *"is damaged"*), run once in Terminal:
+   ```bash
+   xattr -cr /Applications/Girgir.app
+   ```
+   *(Alternative: **System Settings → Privacy & Security → Open Anyway**.)*
+4. Launch Gırgır and click **"Download LaMa Model (~208 MB)"** once in the right panel. *(1-click in-app self-update is Windows-only for now; macOS opens the Releases page to grab the latest `.dmg`.)*
 
 ### How to Use
 
@@ -226,7 +252,7 @@ No Python, command line, or extra tools required:
 **Near-Term**
 - **ML-Assisted Backscatter Detector (`ONNX`):** Train a lightweight segmentation model on community-contributed real underwater before/after pairs to separate backscatter from wrecks, coral, bubbles, and fish eyes with far less manual tweaking.
 - **Batch Processing Queue:** Queue multiple photos from a dive trip for sequential cleaning and export.
-- **macOS Apple Silicon (`.dmg`) Build:** Deferred from v0.5.0; planned for a future release via GitHub Actions.
+- **macOS Apple Silicon (`.dmg`) Build (Beta):** Shipped as an unsigned **Beta** in `v0.5.1`; Apple Developer notarization and full macOS polish planned for a future release.
 
 **Mid & Long-Term**
 - **Adobe Lightroom Classic Plugin:** Direct right-click *"Edit in Gırgır"* integration with automatic stacking.

@@ -695,7 +695,7 @@ def main() -> int:
             except Exception as exc:
                 _log_launcher(f"Smoke test failed to probe onnxruntime: {exc}")
                 ok = False
-        if ok and is_frozen() and sys.platform == "win32":
+        if ok and is_frozen() and sys.platform in ("win32", "darwin"):
             try:
                 import webview  # noqa: F401
             except Exception as exc:
