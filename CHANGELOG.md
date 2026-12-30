@@ -2,6 +2,25 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.0] - 2026-12-30
+
+### Added
+- **Mask Overlay Color Switch (`O`):** Cycle between **Red**, **Cyan**, **Neon Green**, and **Pure B&W** mask views inside *Mask Controls* (persisted in `localStorage` and mirrored in the 5× Eyedropper Loupe) for effortless editing over warm corals, green water, and high-contrast edges.
+- **Missed Speck Finder (`V`):** Non-destructive Lightroom *Visualize Spots*-style high-pass contrast boost toggle on the bottom View Dock (with live gain slider `4×–32×` in the top floating context pill) so leftover specks pop brightly over flat water without altering exports.
+- **Click-to-Remove Blob (`Alt + Click` in Mask View):** Client-side 8-connected BFS flood-fill removes an entire connected masked spot/blob cleanly into a hidden `blobExcludeCanvas` (no leftover green blotches), complete with ripple feedback, Undo/Redo, Eraser (`E`), and Clear Strokes support while keeping `Alt + Click` exact-pixel sampling on Eyedropper (`I`).
+- **Polygon / Freehand Lasso Protect Tool (`L`):** Hybrid protect tool in the left floating dock — click to drop polygon vertices with live green fill preview and snap-to-close ring (or drag freehand), `Backspace` to undo vertex, `Enter`/double-click to commit, `Esc` to cancel, and `Space` to pan mid-polygon.
+- **True Lightroom "Edit In → Gırgır" Round-Trip (`Ctrl + S`):** Atomic metadata-safe in-place overwrite (`POST /api/session/{sid}/save-inplace`) writing to a sibling temp file and preserving TIFF 16-bit depth, ICC profile, XMP (`700`), IPTC (`33723`), and `exiftool` tags *before* `os.replace()`. Optional *"Save back over original"* checkbox appears in the post-heal footer when launched with a file argument (auto-enabled for Lightroom `-Edit` filenames).
+- **High-Zoom Minimap Navigator (`>= 150%`):** Floating top-right glass navigator showing the photo thumbnail and `#4fb3ff` viewport frame with click/drag panning.
+- **Standard Desktop Shortcuts & Recent Photos Dropdown:** Added `Ctrl + O` (Open), `Ctrl + S` (Save / Save Back), `Ctrl + Shift + S` (Save As), `Ctrl + 0` (Fit), and `Ctrl + 1` (100%). Added persistent Recent Photos (`GET /api/recent-files`, `POST /api/recent-files/clear`, max 10 items with embedded thumbnails in `recent_photos.json`, auto-pruning missing files) under the split **Open Photo `▾`** top-bar button.
+- **Brush Hardness / Feather (`Shift + [ / ]`) & 2-Up Side-by-Side View:** Exact C¹ smoothstep `distanceTransform` hardness/feathering on `Restore (R)` (0% silky full-radius fade → 100% razor-sharp 1-px edge, zero bleed beyond cursor ring, live radial-gradient preview, inner dashed cursor ring) and mapped feathering on `Touch-Up (T)`. Added synchronized **2-Up Side-by-Side** view next to Split Compare with direct right-pane retouching, Speck Finder support, and mirror cursor indicator.
+- **Launch ML Support Notification Tab:** Shows a compact, dismissible darkroom glass notification card in the bottom-left corner on every app launch inviting photographers to contribute Before/After pairs to help train Gırgır's free AI detector (opens the existing Support Development modal directly; defers until after the first-launch privacy notice on initial run).
+- **Complete Tools Documentation:** Expanded bilingual `README.md` (with a full Tools Reference & updated shortcuts table) and in-app Help modal (`?`) to document every v0.5.0 tool, view mode, and Lightroom round-trip workflow. *(macOS Apple Silicon release build deferred for a future release.)*
+
+### Tests
+- Added automated tests covering atomic in-place save with 16-bit TIFF ICC/XMP/IPTC/metadata preservation, Recent Photos persistence/pruning/clear, and Brush Hardness edge falloff on Restore & Touch-Up (36 tests total).
+
+---
+
 ## [0.4.3] - 2026-12-30
 
 ### Changed

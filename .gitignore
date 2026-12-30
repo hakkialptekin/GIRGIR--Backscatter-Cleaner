@@ -15,6 +15,7 @@ feedback/
 app_window_profile/
 webview_profile/
 girgir.log
+recent_photos.json
 training/quarantine/
 training/verified/
 dist/

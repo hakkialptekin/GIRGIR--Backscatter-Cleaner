@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import sys
 import threading
@@ -88,6 +89,7 @@ class RestoreStrokeRequest(BaseModel):
     points: list[list[float]]  # Normalized [[nx, ny], ...]
     radius_norm: float
     feather_ratio: float = 0.25
+    hardness: Optional[float] = Field(None, ge=0.0, le=1.0)
 
 
 class TouchUpStrokeRequest(BaseModel):
@@ -96,6 +98,7 @@ class TouchUpStrokeRequest(BaseModel):
     method: str = "hybrid"
     grain_match: float = 0.7
     feather_sigma: float = 1.4
+    hardness: Optional[float] = Field(None, ge=0.0, le=1.0)
 
 
 class OpenLocalRequest(BaseModel):
@@ -414,6 +417,128 @@ def _resolve_export_target(fmt: str) -> tuple[Optional[str], Optional[int]]:
     return None, None
 
 
+MAX_RECENT_FILES = 10
+_RECENT_LOCK = threading.Lock()
+
+
+def _recent_files_path() -> Path:
+    return get_data_root() / "recent_photos.json"
+
+
+def _make_recent_thumb_b64(rgb_f32: np.ndarray) -> str:
+    """Create a tiny embedded JPEG thumbnail (max dim 72px) for the Recent Photos menu."""
+    try:
+        raw = encode_preview_image(rgb_f32, max_dim=72, fmt="JPEG", quality=72)
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _norm_path_key(path_str: str) -> str:
+    norm = os.path.normpath(path_str)
+    return norm.lower() if sys.platform == "win32" else norm
+
+
+def _read_recent_raw() -> list[dict]:
+    p = _recent_files_path()
+    if not p.exists():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _write_recent_raw(items: list[dict]) -> None:
+    p = _recent_files_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".{p.name}.tmp")
+    tmp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def _record_recent_file(path: Path, img: ImageData) -> None:
+    """Persistently record a locally opened photo (most recent first, capped at 10)."""
+    try:
+        resolved = path.resolve()
+        key = _norm_path_key(str(resolved))
+        entry = {
+            "path": str(resolved),
+            "filename": resolved.name,
+            "parent_dir": str(resolved.parent),
+            "width": img.width,
+            "height": img.height,
+            "bit_depth": img.bit_depth,
+            "format": img.source_format,
+            "opened_at": time.time(),
+            "thumb_b64": _make_recent_thumb_b64(img.rgb),
+        }
+        with _RECENT_LOCK:
+            existing = _read_recent_raw()
+            filtered = [
+                it for it in existing
+                if isinstance(it, dict) and it.get("path") and _norm_path_key(str(it["path"])) != key
+            ]
+            updated = [entry] + filtered
+            _write_recent_raw(updated[:MAX_RECENT_FILES])
+    except Exception:
+        pass
+
+
+def _load_recent_files() -> list[dict]:
+    """Return existing recent photos from disk, pruning deleted files automatically."""
+    with _RECENT_LOCK:
+        raw = _read_recent_raw()
+        valid: list[dict] = []
+        pruned = False
+        for it in raw:
+            if not isinstance(it, dict) or not it.get("path"):
+                pruned = True
+                continue
+            try:
+                if Path(str(it["path"])).is_file():
+                    valid.append(it)
+                else:
+                    pruned = True
+            except Exception:
+                pruned = True
+        if pruned:
+            try:
+                _write_recent_raw(valid[:MAX_RECENT_FILES])
+            except Exception:
+                pass
+        return valid[:MAX_RECENT_FILES]
+
+
+def _build_restore_alpha(
+    roi_mask: np.ndarray,
+    full_r: int,
+    hardness: Optional[float],
+    feather_ratio: float,
+) -> np.ndarray:
+    """Build float32 alpha mask [0,1] for Restore brush.
+
+    When ``hardness`` (0..1) is supplied, uses an exact C1 smoothstep ramp from
+    the stroke's Euclidean distance transform so 100% is a crisp 1-px edge and
+    0% feathers smoothly across the full radius without leaking past the cursor.
+    """
+    bin_u8 = (roi_mask > 127).astype(np.uint8)
+    if hardness is not None:
+        h_val = float(np.clip(hardness, 0.0, 1.0))
+        dist = cv2.distanceTransform(bin_u8, cv2.DIST_L2, 5)
+        feather_px = max(1.0, float(full_r) * (1.0 - h_val))
+        t = np.clip(dist / feather_px, 0.0, 1.0)
+        return (t * t * (3.0 - 2.0 * t)).astype(np.float32)
+
+    feather_sigma = float(np.clip(full_r * feather_ratio, 1.2, 12.0))
+    alpha = bin_u8.astype(np.float32)
+    if feather_sigma > 0.1:
+        alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=feather_sigma, sigmaY=feather_sigma)
+        alpha = np.clip(alpha, 0.0, 1.0)
+    return alpha
+
+
 def _compute_session_mask(
     sess: PhotoSession,
     req: MaskRequest,
@@ -687,7 +812,21 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         with startup_lock:
             path = str(getattr(app.state, "initial_file", "") or "")
             app.state.initial_file = ""
-        return {"path": path}
+        return {"path": path, "launched_from_arg": bool(path)}
+
+    @app.get("/api/recent-files")
+    def api_recent_files():
+        """Return up to 10 recently opened local photos (auto-pruning missing files)."""
+        return {"items": _load_recent_files()}
+
+    @app.post("/api/recent-files/clear")
+    def api_recent_files_clear():
+        with _RECENT_LOCK:
+            try:
+                _write_recent_raw([])
+            except Exception:
+                pass
+        return {"items": []}
 
     @app.post("/api/client/heartbeat")
     def api_client_heartbeat(
@@ -838,6 +977,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
 
+        _record_recent_file(p, img)
         return _create_session_from_image(img, p.name, req.detector, t0)
 
     @app.post("/api/session/{sid}/sample")
@@ -1054,18 +1194,18 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         t0 = time.perf_counter()
         h, w = sess.cleaned_rgb.shape[:2]
         full_r_est = max(2, int(round(float(np.clip(req.radius_norm, 0.0005, 0.25)) * max(w, h))))
-        feather_sigma = float(np.clip(full_r_est * req.feather_ratio, 1.2, 12.0))
-        pad = int(np.ceil(feather_sigma * 3.5)) + 2
+        if req.hardness is not None:
+            pad = 4
+        else:
+            feather_sigma = float(np.clip(full_r_est * req.feather_ratio, 1.2, 12.0))
+            pad = int(np.ceil(feather_sigma * 3.5)) + 2
 
         roi = _rasterize_stroke_roi(h, w, req.points, req.radius_norm, pad_px=pad)
         if roi is None:
             raise HTTPException(status_code=400, detail="No valid stroke points provided")
-        x0, y0, x1, y1, roi_mask, _ = roi
+        x0, y0, x1, y1, roi_mask, full_r = roi
 
-        alpha = (roi_mask > 127).astype(np.float32)
-        if feather_sigma > 0.1:
-            alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=feather_sigma, sigmaY=feather_sigma)
-            alpha = np.clip(alpha, 0.0, 1.0)
+        alpha = _build_restore_alpha(roi_mask, full_r, req.hardness, req.feather_ratio)
         alpha3 = alpha[:, :, None]
 
         before_patch = sess.cleaned_rgb[y0:y1, x0:x1].copy()
@@ -1107,8 +1247,16 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
 
         t0 = time.perf_counter()
         h, w = sess.cleaned_rgb.shape[:2]
+        if req.hardness is not None:
+            full_r_est = max(2, int(round(float(np.clip(req.radius_norm, 0.0005, 0.25)) * max(w, h))))
+            eff_feather = float(
+                np.clip(0.45 + (1.0 - float(req.hardness)) * max(2.2, full_r_est * 0.28), 0.45, 10.0)
+            )
+        else:
+            eff_feather = float(req.feather_sigma)
+
         # First rasterize tight stroke bbox to measure stroke span and diff bbox
-        tight_pad = max(12, int(np.ceil(max(0.0, req.feather_sigma) * 4.0)) + 4)
+        tight_pad = max(12, int(np.ceil(max(0.0, eff_feather) * 4.0)) + 4)
         tight_roi = _rasterize_stroke_roi(h, w, req.points, req.radius_norm, pad_px=tight_pad)
         if tight_roi is None:
             raise HTTPException(status_code=400, detail="No valid stroke points provided")
@@ -1125,7 +1273,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         h_params = HealParams(
             method=req.method,
             grain_match=req.grain_match,
-            feather_sigma=req.feather_sigma,
+            feather_sigma=eff_feather,
         )
         healed_roi, h_stats = healer.heal(
             roi_rgb,
@@ -1273,6 +1421,36 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             media_type=mime,
             headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
         )
+
+    @app.post("/api/session/{sid}/save-inplace")
+    def api_save_inplace(sid: str):
+        """Atomically overwrite the local source file in-place (for Lightroom Edit In round-trip)."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before exporting")
+        if sess.source_path is None:
+            raise HTTPException(status_code=400, detail="No local source file path associated with this session")
+
+        try:
+            saved = save_image(
+                sess.image,
+                sess.source_path,
+                rgb_override=sess.cleaned_rgb,
+                bit_depth=None,
+                jpeg_quality=95,
+                preserve_exiftool=True,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to overwrite source file: {exc}")
+
+        return {
+            "status": "saved_inplace",
+            "path": str(saved),
+            "filename": saved.name,
+            "bytes": saved.stat().st_size,
+        }
 
     @app.post("/api/session/{sid}/save-local")
     def api_save_local(sid: str, req: SaveLocalRequest):

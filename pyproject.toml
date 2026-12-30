@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "girgir"
-version = "0.4.3"
+version = "0.5.0"
 description = "Gırgır — DIY underwater photography backscatter cleaner (Classical + Eyedropper + plug-in ONNX detector + Hybrid LaMa AI healing)"
 authors = [{ name = "Hakkı Alp Tekin" }]
 requires-python = ">=3.11"

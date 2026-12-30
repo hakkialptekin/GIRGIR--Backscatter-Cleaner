@@ -1,0 +1,20 @@
+Girgir v0.5.0 - 2026-12-30
+===========================
+
+Note for v0.4.x Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- Mask Overlay Color Switch (O): Red / Cyan / Neon Green / Pure B&W mask view (persisted & mirrored in the 5x Eyedropper Loupe).
+- Missed Speck Finder (V): Non-destructive Lightroom Visualize Spots-style contrast boost toggle on After / Split / 2-Up views with live gain slider.
+- Click-to-Remove Blob (Alt + Click in Mask view): Instantly removes an entire connected masked component without leaving green blotches (undoable/erasable; Eyedropper Alt+Click remains exact pixel sample).
+- Polygon / Freehand Lasso Protect Tool (L): Click vertices (or drag freehand) to protect complex subjects with snap-to-close ring, Backspace vertex undo, Enter/double-click commit, Esc cancel, and Space pan mid-polygon.
+- True Lightroom "Edit In -> Girgir" Round-Trip: Atomic metadata-safe in-place save preserving 16-bit depth, ICC profile, XMP, IPTC, and EXIF tags; optional Save Back checkbox (auto-enabled for -Edit filenames) with Ctrl+S support.
+- High-Zoom Minimap Navigator: Floating top-right glass minimap shown at >= 150% zoom with click/drag panning.
+- Standard Desktop Shortcuts & Recent Photos: Ctrl+O Open, Ctrl+S Save, Ctrl+Shift+S Save As, Ctrl+0 Fit, Ctrl+1 100%, plus Recent Photos thumbnail dropdown (max 10, auto-prunes missing files) on Open Photo.
+- Brush Hardness / Feather (Shift + [ / ]) for Restore (R) and Touch-Up (T) with exact C1 smoothstep falloff, inner core cursor ring, and live feathered preview.
+- 2-Up Side-by-Side View alongside Split Compare with synchronized zoom/pan, right-pane retouching, Speck Finder support, and mirror cursor indicator.
+- Launch ML Support Notification Tab: Small dismissible bottom-left card shown on every launch inviting photographers to share Before/After pairs to help train Girgir's free AI detector.
+- Complete Tools Documentation: Updated bilingual README.md (full Tools Reference & shortcuts table) and in-app Help guide (?).
+
+Note: macOS Apple Silicon (.dmg) release build has been deferred for a future release.

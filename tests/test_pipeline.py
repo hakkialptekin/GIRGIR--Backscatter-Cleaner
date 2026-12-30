@@ -1692,3 +1692,150 @@ def test_static_assets_prevent_stale_webview_cache():
         assert r_asset.status_code == 200
         assert "no-store" in r_asset.headers.get("cache-control", "")
 
+
+def test_atomic_save_inplace_and_tiff_metadata_preservation(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path / "data"))
+    _, dirty, _ = _make_synthetic_underwater_scene(256, 320)
+    fake_icc = b"TEST_ICC_PROFILE_ROUNDTRIP"
+    fake_xmp = b'<?xpacket begin=""?><x:xmpmeta>GIRGIR_TEST_XMP</x:xmpmeta>'
+    fake_iptc = b"\x1c\x02\x50\x00\x06Girgir"
+    in_tif = tmp_path / "dive_001-Edit.tif"
+
+    arr16 = np.round(np.clip(dirty, 0.0, 1.0) * 65535.0).astype(np.uint16)
+    tifffile.imwrite(
+        in_tif,
+        arr16,
+        photometric="rgb",
+        compression="deflate",
+        extratags=[
+            (34675, "B", len(fake_icc), fake_icc, False),
+            (700, "B", len(fake_xmp), fake_xmp, False),
+            (33723, "B", len(fake_iptc), fake_iptc, False),
+            (315, "s", 0, "Test Photographer", False),
+        ],
+    )
+    client = TestClient(create_app(initial_file=in_tif))
+
+    r_start = client.get("/api/startup-file")
+    assert r_start.status_code == 200
+    assert r_start.json()["launched_from_arg"] is True
+    assert Path(r_start.json()["path"]) == in_tif.resolve()
+    r_start2 = client.get("/api/startup-file")
+    assert r_start2.json()["launched_from_arg"] is False
+    assert r_start2.json()["path"] == ""
+
+    r_open = client.post("/api/open-local", json={"path": str(in_tif), "detector": "classical"})
+    assert r_open.status_code == 200
+    sid = r_open.json()["session_id"]
+
+    # Heal and overwrite atomically in-place
+    assert client.post(f"/api/session/{sid}/heal", json={"sensitivity": 0.55, "method": "telea"}).status_code == 200
+    r_inplace = client.post(f"/api/session/{sid}/save-inplace")
+    assert r_inplace.status_code == 200
+    assert r_inplace.json()["status"] == "saved_inplace"
+    assert Path(r_inplace.json()["path"]) == in_tif.resolve()
+    # Temp sibling file must be cleaned up
+    assert not in_tif.with_name(f".{in_tif.name}.girgir.tmp").exists()
+
+    # Verify 16-bit depth, ICC, XMP, IPTC, Artist tag preserved & pixels modified
+    reloaded = load_image(in_tif)
+    assert reloaded.bit_depth == 16
+    assert reloaded.icc_profile == fake_icc
+    assert reloaded.tiff_xmp == fake_xmp
+    assert reloaded.tiff_iptc == fake_iptc
+    assert reloaded.tiff_tags is not None and reloaded.tiff_tags.get(315) == "Test Photographer"
+    assert float(np.max(np.abs(reloaded.rgb - dirty))) > 0.05
+
+    # Uploaded (non-local) sessions must reject save-inplace with 400
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+    up_sid = client.post(
+        "/api/upload",
+        files={"file": ("uploaded.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+    assert client.post(f"/api/session/{up_sid}/heal", json={"method": "telea"}).status_code == 200
+    assert client.post(f"/api/session/{up_sid}/save-inplace").status_code == 400
+
+
+def test_recent_files_persistence_pruning_and_clear(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path / "appdata"))
+    _, dirty, _ = _make_synthetic_underwater_scene(160, 200)
+    p1 = tmp_path / "shot1.png"
+    p2 = tmp_path / "shot2.png"
+    save_image(ImageData(rgb=dirty, bit_depth=8, source_format="PNG"), p1, preserve_exiftool=False)
+    save_image(ImageData(rgb=dirty, bit_depth=8, source_format="PNG"), p2, preserve_exiftool=False)
+
+    client = TestClient(create_app())
+    assert client.get("/api/recent-files").json()["items"] == []
+
+    assert client.post("/api/open-local", json={"path": str(p1), "detector": "classical"}).status_code == 200
+    assert client.post("/api/open-local", json={"path": str(p2), "detector": "classical"}).status_code == 200
+
+    items = client.get("/api/recent-files").json()["items"]
+    assert len(items) == 2
+    assert Path(items[0]["path"]) == p2.resolve()
+    assert Path(items[1]["path"]) == p1.resolve()
+    assert items[0]["thumb_b64"].startswith("data:image/jpeg;base64,")
+
+    # Deleting a file on disk prunes it automatically
+    p1.unlink()
+    items_after = client.get("/api/recent-files").json()["items"]
+    assert len(items_after) == 1
+    assert Path(items_after[0]["path"]) == p2.resolve()
+
+    # Clear empties list
+    assert client.post("/api/recent-files/clear").json()["items"] == []
+    assert client.get("/api/recent-files").json()["items"] == []
+
+
+def test_restore_and_touchup_brush_hardness_falloff():
+    # Create a uniform dark image, paint a bright white square to simulate healed vs orig difference
+    h, w = 240, 240
+    orig = np.full((h, w, 3), 0.9, dtype=np.float32)
+    img8 = np.round(orig * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+    def _setup_session():
+        sid = client.post(
+            "/api/upload",
+            files={"file": ("hard.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+            data={"detector": "classical"},
+        ).json()["session_id"]
+        # Heal dummy spot so cleaned_rgb exists, then paint dark canvas via revert-free access
+        assert client.post(f"/api/session/{sid}/heal", json={"method": "telea"}).status_code == 200
+        return sid
+
+    from backscatter_cleaner.server import _build_restore_alpha
+    mask = np.zeros((101, 101), dtype=np.uint8)
+    cv2.circle(mask, (50, 50), 30, 255, -1)
+
+    alpha_hard = _build_restore_alpha(mask, 30, hardness=1.0, feather_ratio=0.25)
+    alpha_soft = _build_restore_alpha(mask, 30, hardness=0.0, feather_ratio=0.25)
+    # Center is 1.0 in both
+    assert float(alpha_hard[50, 50]) == pytest.approx(1.0, abs=1e-3)
+    assert float(alpha_soft[50, 50]) == pytest.approx(1.0, abs=1e-3)
+    # Halfway out (r=15): hard is still 1.0, soft has smoothly feathered below 0.65
+    assert float(alpha_hard[50, 65]) > 0.99
+    assert 0.25 < float(alpha_soft[50, 65]) < 0.75
+    # Strictly zero outside cursor radius (r=32) — zero bleed!
+    assert float(alpha_hard[50, 82]) == 0.0
+    assert float(alpha_soft[50, 82]) == 0.0
+
+    # End-to-end API accepts hardness on both restore-stroke and touchup-stroke
+    sid = _setup_session()
+    r1 = client.post(
+        f"/api/session/{sid}/restore-stroke",
+        json={"points": [[0.5, 0.5]], "radius_norm": 0.1, "hardness": 0.0},
+    )
+    assert r1.status_code == 200
+    r2 = client.post(
+        f"/api/session/{sid}/touchup-stroke",
+        json={"points": [[0.5, 0.5]], "radius_norm": 0.08, "method": "telea", "hardness": 1.0},
+    )
+    assert r2.status_code == 200
+
+

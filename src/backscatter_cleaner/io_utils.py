@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -36,6 +37,9 @@ class ImageData:
     exif_bytes: Optional[bytes] = None
     alpha: Optional[np.ndarray] = None  # float32, shape (H, W), range [0.0, 1.0]
     source_path: Optional[Path] = None
+    tiff_xmp: Optional[bytes] = None
+    tiff_iptc: Optional[bytes] = None
+    tiff_tags: Optional[dict[int, str]] = None
 
     @property
     def height(self) -> int:
@@ -138,6 +142,37 @@ def _load_tiff_from_source(
                 orientation = int(page.tags[274].value)
             except Exception:
                 orientation = 1
+        # Preserve XMP (700), IPTC (33723), and common ASCII TIFF metadata tags
+        def _tag_to_bytes(tag_id: int) -> Optional[bytes]:
+            if tag_id not in page.tags:
+                return None
+            val = page.tags[tag_id].value
+            if isinstance(val, (bytes, bytearray)):
+                return bytes(val) if val else None
+            if isinstance(val, np.ndarray):
+                raw = val.tobytes()
+                return raw if raw else None
+            if isinstance(val, str):
+                raw = val.encode("utf-8")
+                return raw if raw else None
+            return None
+
+        tiff_xmp = _tag_to_bytes(700)
+        tiff_iptc = _tag_to_bytes(33723)
+        tiff_tags: dict[int, str] = {}
+        for str_tag_id in (306, 315, 33432):
+            if str_tag_id in page.tags:
+                val = page.tags[str_tag_id].value
+                if isinstance(val, str) and val.strip():
+                    tiff_tags[str_tag_id] = val
+                elif isinstance(val, (bytes, bytearray)):
+                    try:
+                        decoded = bytes(val).rstrip(b"\x00").decode("ascii")
+                        if decoded.strip():
+                            tiff_tags[str_tag_id] = decoded
+                    except Exception:
+                        pass
+
         # Ensure Artist (315) and Copyright (33432) TIFF tags are captured even if Pillow missed them
         tiff_owner_tags: dict[int, object] = {}
         for tag_id in (315, 33432, 40093):
@@ -187,6 +222,9 @@ def _load_tiff_from_source(
         exif_bytes=exif,
         alpha=np.ascontiguousarray(alpha, dtype=np.float32) if alpha is not None else None,
         source_path=source_path,
+        tiff_xmp=tiff_xmp,
+        tiff_iptc=tiff_iptc,
+        tiff_tags=tiff_tags or None,
     )
 
 
@@ -315,6 +353,24 @@ def save_image_bytes(
         extratags = []
         if image_data.icc_profile:
             extratags.append((34675, "B", len(image_data.icc_profile), image_data.icc_profile, False))
+        if image_data.tiff_xmp:
+            try:
+                extratags.append((700, "B", len(image_data.tiff_xmp), image_data.tiff_xmp, False))
+            except Exception:
+                pass
+        if image_data.tiff_iptc:
+            try:
+                extratags.append((33723, "B", len(image_data.tiff_iptc), image_data.tiff_iptc, False))
+            except Exception:
+                pass
+        if image_data.tiff_tags:
+            for tag_id, tag_val in image_data.tiff_tags.items():
+                try:
+                    if isinstance(tag_val, str) and tag_val:
+                        tag_val.encode("ascii")
+                        extratags.append((int(tag_id), "s", 0, tag_val, False))
+                except Exception:
+                    pass
         buf = io.BytesIO()
         tifffile.imwrite(
             buf,
@@ -412,10 +468,16 @@ def save_image(
         bit_depth=bit_depth,
         jpeg_quality=jpeg_quality,
     )
-    out_p.write_bytes(data)
-
-    if preserve_exiftool and image_data.source_path is not None and fmt == "TIFF":
-        _copy_exiftool_metadata(image_data.source_path, out_p)
+    tmp_path = out_p.with_name(f".{out_p.name}.girgir.tmp")
+    try:
+        tmp_path.write_bytes(data)
+        if preserve_exiftool and image_data.source_path is not None and fmt == "TIFF":
+            # Copy EXIF/XMP/IPTC from intact source_path into temp file BEFORE atomic replace
+            _copy_exiftool_metadata(image_data.source_path, tmp_path)
+        os.replace(tmp_path, out_p)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
     return out_p
 

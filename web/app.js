@@ -20,10 +20,18 @@
     // Offscreen brush canvases at preview resolution
     protectCanvas: document.createElement("canvas"),
     addCanvas: document.createElement("canvas"),
+    blobExcludeCanvas: document.createElement("canvas"),
+    mergedProtectCanvas: document.createElement("canvas"),
+    maskReadCanvas: document.createElement("canvas"),
+    maskTintCanvas: document.createElement("canvas"),
+    speckFinderCanvas: document.createElement("canvas"),
     liveStrokeCanvas: document.createElement("canvas"),
     liveStrokeCompCanvas: document.createElement("canvas"),
     liveStrokePoints: [],
     liveStrokeHasPixels: false,
+    lastMaskAlpha: null,
+    blobRipples: [],
+    blobRippleRaf: null,
     history: [],
     redoHistory: [],
 
@@ -31,13 +39,25 @@
     samples: [],
     negativeSamples: [],
 
-    // Local disk path metadata (native pywebview desktop mode)
+    // Local disk path metadata (native pywebview desktop mode & Lightroom round-trip)
     sourcePath: "",
     sourceDir: "",
+    launchedFromArg: false,
+    recentItems: [],
 
-    // View mode: 'mask' | 'split' | 'after' | 'before'
+    // View mode: 'mask' | 'split' | 'sidebyside' | 'after' | 'before'
     viewMode: "mask",
     holdBefore: false,
+
+    // Mask overlay color mode: 'red' | 'cyan' | 'green' | 'bw'
+    maskColorMode: ["red", "cyan", "green", "bw"].includes(localStorage.getItem("girgir_mask_color"))
+      ? localStorage.getItem("girgir_mask_color")
+      : "red",
+
+    // Non-destructive Missed Speck Finder (After / Split / 2-Up)
+    speckFinderActive: false,
+    speckGain: 14,
+    speckCacheKey: "",
 
     // Transform
     zoom: 1,
@@ -45,11 +65,13 @@
     panY: 0,
     splitPos: 0.5,
     draggingSplit: false,
+    draggingMinimap: false,
 
     // Interaction
-    tool: "pan", // pan | eyedropper | protect | add | erase | touchup | restore
+    tool: "pan", // pan | eyedropper | protect | lasso | add | erase | touchup | restore
     spaceHeld: false,
     shiftHeld: false,
+    altHeld: false,
     isPanning: false,
     isPainting: false,
     lastMouseX: 0,
@@ -58,7 +80,14 @@
     hoverScreenY: null,
     lastImgPt: null,
     brushRadius: 48,
+    brushHardness: 50,
     maskOpacity: 0.70,
+
+    // Hybrid Polygon / Freehand Lasso Protect state
+    lassoPoints: [],
+    lassoMode: null, // null | 'poly' | 'freehand'
+    lassoPointerDown: false,
+    lassoDragStartScreen: null,
 
     // Post-clean retouching undo/redo
     canPostUndo: false,
@@ -105,7 +134,11 @@
   const viewport = $("viewport");
   const splitHandle = $("split-handle");
   const brushCursor = $("brush-cursor");
+  const brushCursorInner = $("brush-cursor-inner");
   const brushHud = $("brush-hud");
+  const minimapDock = $("minimap-dock");
+  const minimapCanvas = $("minimap-canvas");
+  const minimapCtx = minimapCanvas.getContext("2d");
 
   const HEAL_STAGE_MAP = {
     "Preparing mask…": "stage_preparing",
@@ -340,7 +373,10 @@
   }
 
   function isPostEditContext() {
-    return !!(state.cleanedImg && (state.viewMode === "after" || state.viewMode === "split"));
+    return !!(
+      state.cleanedImg &&
+      (state.viewMode === "after" || state.viewMode === "split" || state.viewMode === "sidebyside")
+    );
   }
 
   function syncUndoRedoButtons() {
@@ -353,16 +389,23 @@
     }
   }
 
+  const ALL_TOOLS = ["pan", "eyedropper", "protect", "lasso", "add", "erase", "touchup", "restore"];
+
   function syncPostCleanTools() {
     const hasCleaned = !!state.cleanedImg;
     $("tool-touchup").disabled = !hasCleaned;
     $("tool-restore").disabled = !hasCleaned;
+    $("btn-speck-finder").disabled = !hasCleaned;
+    if (!hasCleaned && state.speckFinderActive) {
+      state.speckFinderActive = false;
+      $("btn-speck-finder").classList.remove("active");
+    }
     if (!hasCleaned && (state.tool === "touchup" || state.tool === "restore")) {
       state.tool = "pan";
-      for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
+      for (const tName of ALL_TOOLS) {
         $(`tool-${tName}`).classList.toggle("active", tName === "pan");
       }
-      canvas.classList.remove("painting", "eyedropper");
+      canvas.classList.remove("painting", "eyedropper", "lasso");
       brushCursor.classList.add("hidden");
     }
   }
@@ -398,17 +441,23 @@
     const exportBtn = $("btn-export");
 
     if (inResultView) {
+      const roundtripAvail = !!(state.launchedFromArg && state.sourcePath);
+      const saveInplace = roundtripAvail && $("chk-save-inplace").checked;
       healBtn.classList.add("hidden");
       revertBtn.classList.remove("hidden");
-      fmtSel.classList.remove("hidden");
+      $("roundtrip-row").classList.toggle("hidden", !roundtripAvail);
+      fmtSel.classList.toggle("hidden", saveInplace);
       exportBtn.classList.remove("hidden", "btn-subtle");
       exportBtn.classList.add("btn-primary");
       exportBtn.disabled = false;
+      exportBtn.textContent = saveInplace ? t("btn_save_back") : t("btn_save");
     } else {
       healBtn.classList.remove("hidden");
       healBtn.disabled = !state.sessionId;
       revertBtn.classList.add("hidden");
+      $("roundtrip-row").classList.add("hidden");
       fmtSel.classList.add("hidden");
+      exportBtn.textContent = t("btn_save");
       if (hasCleaned) {
         exportBtn.classList.remove("hidden", "btn-primary");
         exportBtn.classList.add("btn-subtle");
@@ -439,29 +488,43 @@
     const dock = $("floating-ctx-dock");
     const brushRow = $("ctx-brush-row");
     const eyeRow = $("ctx-eye-row");
+    const lassoRow = $("ctx-lasso-row");
+    const speckSep = $("ctx-speck-sep");
+    const speckRow = $("ctx-speck-row");
+    const hardnessWrap = $("ctx-hardness-wrap");
     const isBrush = BRUSH_TOOLS.includes(state.tool);
+    const isPostBrush = POST_TOOLS.includes(state.tool);
     const isEye = state.tool === "eyedropper";
+    const isLasso = state.tool === "lasso";
+    const showSpeck =
+      !!(state.cleanedImg && state.speckFinderActive) &&
+      (state.viewMode === "after" || state.viewMode === "split" || state.viewMode === "sidebyside");
 
+    brushRow.classList.toggle("hidden", !isBrush);
+    hardnessWrap.classList.toggle("hidden", !isPostBrush);
     if (isBrush) {
-      dock.classList.remove("hidden");
-      stage.classList.add("has-ctx-dock");
-      brushRow.classList.remove("hidden");
-      eyeRow.classList.add("hidden");
       $("ctx-tool-dot").style.background = TOOL_DOT_COLORS[state.tool] || "#ffffff";
       $("ctx-tool-name").textContent = t(`tool_${state.tool}`);
-    } else if (isEye) {
-      dock.classList.remove("hidden");
-      stage.classList.add("has-ctx-dock");
-      brushRow.classList.add("hidden");
-      eyeRow.classList.remove("hidden");
-    } else {
-      dock.classList.add("hidden");
-      stage.classList.remove("has-ctx-dock");
     }
+    eyeRow.classList.toggle("hidden", !isEye);
+    lassoRow.classList.toggle("hidden", !isLasso);
+    speckRow.classList.toggle("hidden", !showSpeck);
+    speckSep.classList.toggle("hidden", !(showSpeck && (isBrush || isEye || isLasso)));
+
+    const anyVisible = isBrush || isEye || isLasso || showSpeck;
+    dock.classList.toggle("hidden", !anyVisible);
+    stage.classList.toggle("has-ctx-dock", anyVisible);
+  }
+
+  function clearLasso() {
+    state.lassoPoints = [];
+    state.lassoMode = null;
+    state.lassoPointerDown = false;
+    state.lassoDragStartScreen = null;
   }
 
   function setViewMode(mode) {
-    if ((mode === "split" || mode === "after") && !state.cleanedImg) {
+    if ((mode === "split" || mode === "sidebyside" || mode === "after") && !state.cleanedImg) {
       mode = "mask";
     }
     state.viewMode = mode;
@@ -469,19 +532,24 @@
     const hasCleaned = !!state.cleanedImg;
     $("view-mask").classList.toggle("active", mode === "mask");
     $("view-split").classList.toggle("active", mode === "split");
+    $("view-sidebyside").classList.toggle("active", mode === "sidebyside");
     $("view-after").classList.toggle("active", mode === "after");
     $("view-before").classList.toggle("active", mode === "before");
 
     $("view-split").disabled = !hasCleaned;
+    $("view-sidebyside").disabled = !hasCleaned;
     $("view-after").disabled = !hasCleaned;
     $("view-before").disabled = !state.origImg;
 
+    if (mode !== "mask") {
+      clearLasso();
+    }
     if (mode === "mask" && (state.tool === "restore" || state.tool === "touchup")) {
       state.tool = "pan";
-      for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
+      for (const tName of ALL_TOOLS) {
         $(`tool-${tName}`).classList.toggle("active", tName === "pan");
       }
-      canvas.classList.remove("painting", "eyedropper");
+      canvas.classList.remove("painting", "eyedropper", "lasso");
       brushCursor.classList.add("hidden");
     }
 
@@ -499,8 +567,86 @@
 
   $("view-mask").addEventListener("click", () => setViewMode("mask"));
   $("view-split").addEventListener("click", () => setViewMode("split"));
+  $("view-sidebyside").addEventListener("click", () => setViewMode("sidebyside"));
   $("view-after").addEventListener("click", () => setViewMode("after"));
   $("view-before").addEventListener("click", () => setViewMode("before"));
+
+  function toggleSpeckFinder() {
+    if (!state.cleanedImg) return;
+    state.speckFinderActive = !state.speckFinderActive;
+    $("btn-speck-finder").classList.toggle("active", state.speckFinderActive);
+    if (
+      state.speckFinderActive &&
+      state.viewMode !== "after" &&
+      state.viewMode !== "split" &&
+      state.viewMode !== "sidebyside"
+    ) {
+      setViewMode("after");
+    } else {
+      syncFloatingContextDock();
+      render();
+    }
+    setStatus(t(state.speckFinderActive ? "status_speck_on" : "status_speck_off"));
+  }
+
+  $("btn-speck-finder").addEventListener("click", toggleSpeckFinder);
+
+  const MASK_COLOR_MODES = ["red", "cyan", "green", "bw"];
+  const MASK_COLOR_HEX = {
+    red: "#ff384c",
+    cyan: "#22d3ee",
+    green: "#39ff14",
+    bw: "#ffffff",
+  };
+
+  function rebuildMaskTintCanvas() {
+    if (!state.maskImg || state.maskColorMode === "red") return;
+    const w = state.maskImg.naturalWidth || state.prevW;
+    const h = state.maskImg.naturalHeight || state.prevH;
+    if (!w || !h) return;
+    const tc = state.maskTintCanvas;
+    if (tc.width !== w || tc.height !== h) {
+      tc.width = w;
+      tc.height = h;
+    }
+    const tg = tc.getContext("2d");
+    tg.save();
+    tg.globalCompositeOperation = "source-over";
+    tg.clearRect(0, 0, w, h);
+    tg.drawImage(state.maskImg, 0, 0, w, h);
+    tg.globalCompositeOperation = "source-in";
+    tg.fillStyle = MASK_COLOR_HEX[state.maskColorMode] || "#ffffff";
+    tg.fillRect(0, 0, w, h);
+    tg.restore();
+  }
+
+  function setMaskColorMode(mode, { announce = false } = {}) {
+    if (!MASK_COLOR_MODES.includes(mode)) return;
+    state.maskColorMode = mode;
+    localStorage.setItem("girgir_mask_color", mode);
+    for (const m of MASK_COLOR_MODES) {
+      $(`mask-color-${m}`).classList.toggle("active", m === mode);
+    }
+    rebuildMaskTintCanvas();
+    if (announce) {
+      setStatus(t(`status_mask_color_${mode}`));
+    }
+    if (state.origImg && state.viewMode !== "mask" && announce) {
+      setViewMode("mask");
+    } else {
+      render();
+    }
+  }
+
+  for (const m of MASK_COLOR_MODES) {
+    $(`mask-color-${m}`).addEventListener("click", () => setMaskColorMode(m, { announce: true }));
+  }
+
+  function cycleMaskColorMode() {
+    const idx = MASK_COLOR_MODES.indexOf(state.maskColorMode);
+    const next = MASK_COLOR_MODES[(idx + 1) % MASK_COLOR_MODES.length];
+    setMaskColorMode(next, { announce: true });
+  }
 
   // ---------- Eyedropper Sample UI ----------
   function renderSampleChips() {
@@ -700,11 +846,14 @@
     return !!(window.pywebview && window.pywebview.api);
   }
 
-  async function applyLoadedSession(data) {
+  async function applyLoadedSession(data, { launchedFromArg = false } = {}) {
     state.sessionId = data.session_id;
     state.filename = data.filename;
     state.sourcePath = data.source_path || "";
     state.sourceDir = data.source_dir || "";
+    state.launchedFromArg = !!(launchedFromArg && state.sourcePath);
+    const isLrEditName = /-edit(?:-\d+)?\.[^.]+$/i.test(state.filename || "");
+    $("chk-save-inplace").checked = state.launchedFromArg && isLrEditName;
     state.detectedOwner = data.detected_owner || "";
     state.imgW = data.width;
     state.imgH = data.height;
@@ -714,6 +863,11 @@
     state.prevH = data.preview_height;
     state.cleanedImg = null;
     state.maskImg = null;
+    state.lastMaskAlpha = null;
+    state.speckFinderActive = false;
+    state.speckCacheKey = "";
+    $("btn-speck-finder").classList.remove("active");
+    clearLasso();
     state.history = [];
     state.redoHistory = [];
     state.canPostUndo = false;
@@ -727,12 +881,19 @@
     state.protectCanvas.height = state.prevH;
     state.addCanvas.width = state.prevW;
     state.addCanvas.height = state.prevH;
+    state.blobExcludeCanvas.width = state.prevW;
+    state.blobExcludeCanvas.height = state.prevH;
+    state.mergedProtectCanvas.width = state.prevW;
+    state.mergedProtectCanvas.height = state.prevH;
+    state.maskReadCanvas.width = state.prevW;
+    state.maskReadCanvas.height = state.prevH;
     state.liveStrokeCanvas.width = state.prevW;
     state.liveStrokeCanvas.height = state.prevH;
     state.liveStrokeCompCanvas.width = state.prevW;
     state.liveStrokeCompCanvas.height = state.prevH;
     state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    state.blobExcludeCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     clearLiveStroke();
 
     state.origImg = await loadImg(data.original_url);
@@ -759,7 +920,7 @@
     setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
   }
 
-  async function openLocalPath(filePath) {
+  async function openLocalPath(filePath, { launchedFromArg = false } = {}) {
     if (!filePath) return;
     const baseName = String(filePath).split(/[\\/]/).pop() || filePath;
     setBusy(true, t("busy_loading", { name: baseName }));
@@ -775,7 +936,8 @@
         throw new Error(err.detail || t("err_open_local"));
       }
       const data = await res.json();
-      await applyLoadedSession(data);
+      await applyLoadedSession(data, { launchedFromArg });
+      refreshRecentFiles();
     } catch (err) {
       await showAppAlert(err.message);
       setStatus(formatErr(err.message));
@@ -784,9 +946,122 @@
     }
   }
 
-  window.__girgirOpenLocalPath = (path) => {
-    openLocalPath(path);
+  window.__girgirOpenLocalPath = (path, opts) => {
+    openLocalPath(path, opts || {});
   };
+
+  // ---------- Recent Photos Dropdown ----------
+  function closeRecentDropdown() {
+    $("recent-dropdown").classList.add("hidden");
+    $("btn-recent-toggle").setAttribute("aria-expanded", "false");
+  }
+
+  function renderRecentFiles(items) {
+    state.recentItems = Array.isArray(items) ? items : [];
+    const listEl = $("recent-list");
+    const emptyEl = $("recent-empty");
+    const clearBtn = $("btn-clear-recent");
+    listEl.innerHTML = "";
+    const hasItems = state.recentItems.length > 0;
+    emptyEl.classList.toggle("hidden", hasItems);
+    clearBtn.classList.toggle("hidden", !hasItems);
+    if (!hasItems) return;
+
+    for (const item of state.recentItems) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "recent-item";
+      btn.setAttribute("role", "menuitem");
+      btn.title = item.path || "";
+
+      if (item.thumb_b64) {
+        const img = document.createElement("img");
+        img.className = "recent-thumb";
+        img.src = item.thumb_b64;
+        img.alt = "";
+        btn.appendChild(img);
+      } else {
+        const ph = document.createElement("div");
+        ph.className = "recent-thumb";
+        btn.appendChild(ph);
+      }
+
+      const meta = document.createElement("div");
+      meta.className = "recent-meta";
+      const name = document.createElement("div");
+      name.className = "recent-name";
+      name.textContent = item.filename || item.path || "";
+      const sub = document.createElement("div");
+      sub.className = "recent-sub";
+      const dim = item.width && item.height ? `${item.width}×${item.height}` : "";
+      const fmt = item.format ? `${item.bit_depth ? item.bit_depth + "-bit " : ""}${item.format}` : "";
+      const folder = item.parent_dir || "";
+      sub.textContent = [fmt, dim, folder].filter(Boolean).join(" · ");
+      meta.append(name, sub);
+      btn.appendChild(meta);
+
+      btn.addEventListener("click", () => {
+        closeRecentDropdown();
+        openLocalPath(item.path);
+      });
+      listEl.appendChild(btn);
+    }
+  }
+
+  async function refreshRecentFiles() {
+    try {
+      const res = await fetch("/api/recent-files");
+      if (!res.ok) return;
+      const data = await res.json();
+      renderRecentFiles(data.items || []);
+    } catch {
+      // Ignore offline/transient error
+    }
+  }
+
+  $("btn-recent-toggle").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const dd = $("recent-dropdown");
+    const willOpen = dd.classList.contains("hidden");
+    if (willOpen) {
+      await refreshRecentFiles();
+      dd.classList.remove("hidden");
+      $("btn-recent-toggle").setAttribute("aria-expanded", "true");
+    } else {
+      closeRecentDropdown();
+    }
+  });
+
+  $("btn-clear-recent").addEventListener("click", async (e) => {
+    e.stopPropagation();
+    await fetch("/api/recent-files/clear", { method: "POST" }).catch(() => {});
+    renderRecentFiles([]);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!$("recent-dropdown").classList.contains("hidden")) {
+      if (!e.target.closest(".open-split-wrap")) {
+        closeRecentDropdown();
+      }
+    }
+  });
+
+  async function triggerOpenPhoto() {
+    closeRecentDropdown();
+    if (hasNativeBridge() && typeof window.pywebview.api.pick_open_photo === "function") {
+      try {
+        const chosen = await window.pywebview.api.pick_open_photo(state.sourceDir || "");
+        if (chosen) {
+          await openLocalPath(chosen);
+        }
+      } catch (err) {
+        console.error(err);
+        setStatus(formatErr(err.message || t("err_open_local")));
+      }
+      return;
+    }
+    $("file-input").click();
+  }
 
   async function uploadFile(file) {
     if (!file) return;
@@ -862,8 +1137,25 @@
   });
 
   // ---------- Params & Live Mask Fetching ----------
-  function collectMaskPayload() {
+  function buildMergedProtectB64() {
     const hasProtect = canvasHasPixels(state.protectCanvas);
+    const hasBlobExcl = canvasHasPixels(state.blobExcludeCanvas);
+    if (!hasProtect && !hasBlobExcl) return null;
+    if (hasProtect && !hasBlobExcl) return state.protectCanvas.toDataURL("image/png");
+    if (!hasProtect && hasBlobExcl) return state.blobExcludeCanvas.toDataURL("image/png");
+    const mc = state.mergedProtectCanvas;
+    if (mc.width !== state.prevW || mc.height !== state.prevH) {
+      mc.width = state.prevW;
+      mc.height = state.prevH;
+    }
+    const mg = mc.getContext("2d");
+    mg.clearRect(0, 0, mc.width, mc.height);
+    mg.drawImage(state.protectCanvas, 0, 0);
+    mg.drawImage(state.blobExcludeCanvas, 0, 0);
+    return mc.toDataURL("image/png");
+  }
+
+  function collectMaskPayload() {
     const hasAdd = canvasHasPixels(state.addCanvas);
     return {
       sensitivity: parseFloat($("sensitivity").value),
@@ -873,7 +1165,7 @@
       max_bg_brightness: parseFloat($("max-bg").value),
       halo_px: parseInt($("halo-px").value, 10),
       adaptive_halo: true,
-      protect_mask_b64: hasProtect ? state.protectCanvas.toDataURL("image/png") : null,
+      protect_mask_b64: buildMergedProtectB64(),
       add_mask_b64: hasAdd ? state.addCanvas.toDataURL("image/png") : null,
       use_eyedropper: state.samples.length > 0,
       eyedropper_combine_auto: $("chk-combine-auto").checked,
@@ -932,6 +1224,24 @@
       URL.revokeObjectURL(url);
 
       state.maskImg = im;
+      rebuildMaskTintCanvas();
+      // Cache preview alpha map for instant Alt+Click connected-component blob removal
+      if (state.prevW > 0 && state.prevH > 0) {
+        const rc = state.maskReadCanvas;
+        if (rc.width !== state.prevW || rc.height !== state.prevH) {
+          rc.width = state.prevW;
+          rc.height = state.prevH;
+        }
+        const rg = rc.getContext("2d", { willReadFrequently: true });
+        rg.clearRect(0, 0, state.prevW, state.prevH);
+        rg.drawImage(im, 0, 0, state.prevW, state.prevH);
+        const rgba = rg.getImageData(0, 0, state.prevW, state.prevH).data;
+        const alpha = new Uint8Array(state.prevW * state.prevH);
+        for (let i = 0, j = 3; i < alpha.length; i++, j += 4) {
+          alpha[i] = rgba[j];
+        }
+        state.lastMaskAlpha = alpha;
+      }
       $("stat-spots").textContent = spots;
       $("stat-coverage").textContent = `${cov}%`;
       updateCoverageWarning(cov);
@@ -1013,6 +1323,7 @@
           if (st.state === "done" && st.result) {
             const data = st.result;
             state.cleanedImg = await loadImg(data.cleaned_url);
+            state.speckCacheKey = "";
             state.canPostUndo = !!data.can_undo;
             state.canPostRedo = !!data.can_redo;
             clearLiveStroke();
@@ -1061,6 +1372,9 @@
     if (!state.sessionId) return;
     await fetch(`/api/session/${state.sessionId}/revert`, { method: "POST" }).catch(() => {});
     state.cleanedImg = null;
+    state.speckFinderActive = false;
+    state.speckCacheKey = "";
+    $("btn-speck-finder").classList.remove("active");
     state.canPostUndo = false;
     state.canPostRedo = false;
     clearLiveStroke();
@@ -1085,8 +1399,29 @@
     return m ? m[0].toLowerCase() : ".tif";
   }
 
-  $("btn-export").addEventListener("click", async () => {
+  async function triggerExport({ forceSaveAs = false } = {}) {
     if (!state.sessionId || !state.cleanedImg) return;
+    const roundtripAvail = !!(state.launchedFromArg && state.sourcePath);
+    if (!forceSaveAs && roundtripAvail && $("chk-save-inplace").checked) {
+      setStatus(t("status_saving_inplace"));
+      try {
+        const res = await fetch(`/api/session/${state.sessionId}/save-inplace`, { method: "POST" });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(err.detail || t("err_save_local"));
+        }
+        const saved = await res.json();
+        setStatus(t("status_saved_inplace", { path: saved.path || state.sourcePath }));
+        if (state.shareTrainingEnabled) {
+          openDonateModal({ precheckConsent: true });
+        }
+      } catch (err) {
+        await showAppAlert(err.message);
+        setStatus(formatErr(err.message));
+      }
+      return;
+    }
+
     const fmt = $("export-fmt").value;
 
     if (hasNativeBridge() && typeof window.pywebview.api.pick_save_photo === "function") {
@@ -1140,7 +1475,10 @@
     if (state.shareTrainingEnabled) {
       openDonateModal({ precheckConsent: true });
     }
-  });
+  }
+
+  $("btn-export").addEventListener("click", () => triggerExport());
+  $("chk-save-inplace").addEventListener("change", () => syncFooterDock());
 
   // ---------- First-Launch Notice & Always-Available Consent Toggle ----------
   function setShareTrainingConsent(enabled, announce = false) {
@@ -1158,10 +1496,26 @@
     $("welcome-consent-modal").classList.remove("hidden");
   }
 
+  function showMlSupportToast() {
+    $("ml-support-toast").classList.remove("hidden");
+  }
+
+  function dismissMlSupportToast() {
+    $("ml-support-toast").classList.add("hidden");
+  }
+
+  $("btn-ml-toast-close").addEventListener("click", dismissMlSupportToast);
+  $("btn-ml-toast-dismiss").addEventListener("click", dismissMlSupportToast);
+  $("btn-ml-toast-share").addEventListener("click", () => {
+    dismissMlSupportToast();
+    $("btn-open-external").click();
+  });
+
   function closeWelcomeConsentModal(acceptedChoice) {
     setShareTrainingConsent(acceptedChoice, true);
     localStorage.setItem("girgir_onboarding_seen", "1");
     $("welcome-consent-modal").classList.add("hidden");
+    setTimeout(showMlSupportToast, 400);
   }
 
   $("chk-share-training").addEventListener("change", (e) => {
@@ -1558,6 +1912,7 @@
   wireExternalDrop("after");
 
   $("btn-open-external").addEventListener("click", () => {
+    dismissMlSupportToast();
     hydrateAttributionControls("ext", "");
     const fb = $("ext-feedback");
     if (!state.donateUploadConfigured) {
@@ -1806,11 +2161,14 @@
     const padR = 24;
     const padT = 22;
     const padB = 58;
-    const availW = Math.max(80, rect.width - padL - padR);
+    const is2Up = state.viewMode === "sidebyside" && !!state.cleanedImg;
+    const availW = Math.max(80, (is2Up ? rect.width * 0.5 - 12 : rect.width) - padL - padR);
     const availH = Math.max(80, rect.height - padT - padB);
     const scale = Math.min(availW / state.prevW, availH / state.prevH, 1.5);
     state.zoom = Math.max(0.05, scale);
-    state.panX = padL + (availW - state.prevW * state.zoom) / 2;
+    state.panX = is2Up
+      ? rect.width * 0.5 - (state.prevW * state.zoom) * 0.5
+      : padL + (availW - state.prevW * state.zoom) / 2;
     state.panY = padT + (availH - state.prevH * state.zoom) / 2;
     updateZoomLabel();
     render();
@@ -1830,19 +2188,270 @@
     $("zoom-label").textContent = `${Math.round(state.zoom * 100)}%`;
   }
 
-  function screenToImg(sx, sy) {
+  function getActiveOriginX(sx, rect) {
+    if (state.viewMode === "sidebyside" && state.cleanedImg && !state.holdBefore) {
+      const midX = rect.width * 0.5;
+      return sx < midX ? state.panX - rect.width * 0.25 : state.panX + rect.width * 0.25;
+    }
+    return state.panX;
+  }
+
+  function screenToImg(sx, sy, { pane = null } = {}) {
+    const rect = stage.getBoundingClientRect();
+    let ox = state.panX;
+    if (state.viewMode === "sidebyside" && state.cleanedImg && !state.holdBefore) {
+      if (pane === "left") ox = state.panX - rect.width * 0.25;
+      else if (pane === "right") ox = state.panX + rect.width * 0.25;
+      else ox = getActiveOriginX(sx, rect);
+    }
     return {
-      x: (sx - state.panX) / state.zoom,
+      x: (sx - ox) / state.zoom,
       y: (sy - state.panY) / state.zoom,
     };
   }
 
-  function imgToScreen(ix, iy) {
+  function imgToScreen(ix, iy, { pane = null } = {}) {
+    const rect = stage.getBoundingClientRect();
+    let ox = state.panX;
+    if (state.viewMode === "sidebyside" && state.cleanedImg && !state.holdBefore) {
+      if (pane === "left") ox = state.panX - rect.width * 0.25;
+      else if (pane === "right") ox = state.panX + rect.width * 0.25;
+    }
     return {
-      x: state.panX + ix * state.zoom,
+      x: ox + ix * state.zoom,
       y: state.panY + iy * state.zoom,
     };
   }
+
+  // ---------- Missed Speck Finder (Lightroom Visualize Spots Style) ----------
+  function ensureSpeckFinderCanvas() {
+    if (!state.cleanedImg) return null;
+    const key = `${state.cleanedImg.src}|${state.speckGain}`;
+    if (state.speckCacheKey === key && state.speckFinderCanvas.width > 0) {
+      return state.speckFinderCanvas;
+    }
+    const w = state.prevW || state.cleanedImg.naturalWidth;
+    const h = state.prevH || state.cleanedImg.naturalHeight;
+    if (!w || !h) return null;
+
+    const sc = state.speckFinderCanvas;
+    if (sc.width !== w || sc.height !== h) {
+      sc.width = w;
+      sc.height = h;
+    }
+    const sg = sc.getContext("2d", { willReadFrequently: true });
+    sg.drawImage(state.cleanedImg, 0, 0, w, h);
+    const imgData = sg.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    // 1. Luminance array
+    const luma = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < luma.length; i++, p += 4) {
+      luma[i] = 0.2126 * d[p] + 0.7152 * d[p + 1] + 0.0722 * d[p + 2];
+    }
+
+    // 2. Downsample 2x and run 2-pass separable box blur for smooth local background
+    const hw = Math.max(2, w >> 1);
+    const hh = Math.max(2, h >> 1);
+    const half = new Float32Array(hw * hh);
+    for (let y = 0; y < hh; y++) {
+      const sy = Math.min(h - 1, y * 2);
+      const row = sy * w;
+      const hrow = y * hw;
+      for (let x = 0; x < hw; x++) {
+        const sx = Math.min(w - 1, x * 2);
+        half[hrow + x] = luma[row + sx];
+      }
+    }
+
+    const rad = 6;
+    const tmp = new Float32Array(hw * hh);
+    const blur = new Float32Array(hw * hh);
+
+    const boxPass = (src, dst) => {
+      for (let y = 0; y < hh; y++) {
+        const off = y * hw;
+        let sum = 0;
+        let cnt = 0;
+        for (let x = 0; x <= Math.min(hw - 1, rad); x++) {
+          sum += src[off + x];
+          cnt++;
+        }
+        for (let x = 0; x < hw; x++) {
+          dst[off + x] = sum / cnt;
+          const addX = x + rad + 1;
+          const remX = x - rad;
+          if (addX < hw) { sum += src[off + addX]; cnt++; }
+          if (remX >= 0) { sum -= src[off + remX]; cnt--; }
+        }
+      }
+      for (let x = 0; x < hw; x++) {
+        let sum = 0;
+        let cnt = 0;
+        for (let y = 0; y <= Math.min(hh - 1, rad); y++) {
+          sum += dst[y * hw + x];
+          cnt++;
+        }
+        for (let y = 0; y < hh; y++) {
+          src[y * hw + x] = sum / cnt;
+          const addY = y + rad + 1;
+          const remY = y - rad;
+          if (addY < hh) { sum += dst[addY * hw + x]; cnt++; }
+          if (remY >= 0) { sum -= dst[remY * hw + x]; cnt--; }
+        }
+      }
+    };
+
+    blur.set(half);
+    boxPass(blur, tmp);
+    boxPass(blur, tmp);
+
+    // 3. Render high-pass contrast boost with subtle structural ghost
+    const gain = state.speckGain;
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(hh - 1.001, (y * (hh - 1)) / Math.max(1, h - 1));
+      const y0 = fy | 0;
+      const wy = fy - y0;
+      const r0 = y0 * hw;
+      const r1 = (y0 + 1) * hw;
+      const off = y * w;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(hw - 1.001, (x * (hw - 1)) / Math.max(1, w - 1));
+        const x0 = fx | 0;
+        const wx = fx - x0;
+        const top = blur[r0 + x0] * (1 - wx) + blur[r0 + x0 + 1] * wx;
+        const bot = blur[r1 + x0] * (1 - wx) + blur[r1 + x0 + 1] * wx;
+        const bg = top * (1 - wy) + bot * wy;
+        const lv = luma[off + x];
+        const diff = lv - bg;
+        const pos = diff > 0 ? diff : 0;
+        const v = Math.max(0, Math.min(255, Math.round(0.15 * lv + gain * pos + 0.35 * Math.abs(diff))));
+        const p = (off + x) * 4;
+        d[p] = v;
+        d[p + 1] = v;
+        d[p + 2] = v;
+        d[p + 3] = 255;
+      }
+    }
+
+    sg.putImageData(imgData, 0, 0);
+    state.speckCacheKey = key;
+    return sc;
+  }
+
+  function getActiveAfterImage() {
+    if (state.speckFinderActive && state.cleanedImg) {
+      return ensureSpeckFinderCanvas() || state.cleanedImg;
+    }
+    return state.cleanedImg;
+  }
+
+  // ---------- High-Zoom Minimap Navigator (>= 150%) ----------
+  function renderMinimap() {
+    const show = !!(state.origImg && state.zoom >= 1.5);
+    minimapDock.classList.toggle("hidden", !show);
+    if (!show) return;
+
+    const maxW = 160;
+    const maxH = 116;
+    const aspect = state.prevW / Math.max(1, state.prevH);
+    let mw = maxW;
+    let mh = Math.round(mw / aspect);
+    if (mh > maxH) {
+      mh = maxH;
+      mw = Math.round(mh * aspect);
+    }
+    mw = Math.max(48, mw);
+    mh = Math.max(36, mh);
+    const dpr = window.devicePixelRatio || 1;
+    if (minimapCanvas.style.width !== `${mw}px` || minimapCanvas.style.height !== `${mh}px`) {
+      minimapCanvas.style.width = `${mw}px`;
+      minimapCanvas.style.height = `${mh}px`;
+    }
+    if (minimapCanvas.width !== Math.round(mw * dpr) || minimapCanvas.height !== Math.round(mh * dpr)) {
+      minimapCanvas.width = Math.round(mw * dpr);
+      minimapCanvas.height = Math.round(mh * dpr);
+    }
+
+    minimapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    minimapCtx.clearRect(0, 0, mw, mh);
+
+    const eff = state.holdBefore ? "before" : state.viewMode;
+    const imgSrc =
+      (eff === "after" || eff === "split" || eff === "sidebyside") && state.cleanedImg
+        ? getActiveAfterImage()
+        : state.origImg;
+    if (imgSrc) {
+      minimapCtx.drawImage(imgSrc, 0, 0, mw, mh);
+    }
+
+    const rect = stage.getBoundingClientRect();
+    let visX0, visY0, visX1, visY1;
+    if (eff === "sidebyside" && state.cleanedImg) {
+      const paneW = rect.width * 0.5;
+      const ox0 = state.panX - rect.width * 0.25;
+      visX0 = (0 - ox0) / state.zoom;
+      visX1 = (paneW - ox0) / state.zoom;
+      visY0 = (0 - state.panY) / state.zoom;
+      visY1 = (rect.height - state.panY) / state.zoom;
+    } else {
+      visX0 = (0 - state.panX) / state.zoom;
+      visX1 = (rect.width - state.panX) / state.zoom;
+      visY0 = (0 - state.panY) / state.zoom;
+      visY1 = (rect.height - state.panY) / state.zoom;
+    }
+
+    const sx = mw / Math.max(1, state.prevW);
+    const sy = mh / Math.max(1, state.prevH);
+    const rx0 = Math.max(0, Math.min(mw, visX0 * sx));
+    const ry0 = Math.max(0, Math.min(mh, visY0 * sy));
+    const rx1 = Math.max(0, Math.min(mw, visX1 * sx));
+    const ry1 = Math.max(0, Math.min(mh, visY1 * sy));
+
+    minimapCtx.save();
+    minimapCtx.fillStyle = "rgba(0, 0, 0, 0.52)";
+    minimapCtx.beginPath();
+    minimapCtx.rect(0, 0, mw, mh);
+    minimapCtx.rect(rx0, ry0, Math.max(1, rx1 - rx0), Math.max(1, ry1 - ry0));
+    minimapCtx.fill("evenodd");
+
+    minimapCtx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    minimapCtx.lineWidth = 2.6;
+    minimapCtx.strokeRect(rx0, ry0, Math.max(2, rx1 - rx0), Math.max(2, ry1 - ry0));
+    minimapCtx.strokeStyle = "#4fb3ff";
+    minimapCtx.lineWidth = 1.4;
+    minimapCtx.strokeRect(rx0, ry0, Math.max(2, rx1 - rx0), Math.max(2, ry1 - ry0));
+    minimapCtx.restore();
+  }
+
+  function panFromMinimapEvent(e) {
+    if (!state.origImg) return;
+    const mRect = minimapCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(1, (e.clientX - mRect.left) / Math.max(1, mRect.width)));
+    const ny = Math.max(0, Math.min(1, (e.clientY - mRect.top) / Math.max(1, mRect.height)));
+    const ix = nx * state.prevW;
+    const iy = ny * state.prevH;
+    const rect = stage.getBoundingClientRect();
+    state.panX = rect.width * 0.5 - ix * state.zoom;
+    state.panY = rect.height * 0.5 - iy * state.zoom;
+    render();
+  }
+
+  minimapCanvas.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    state.draggingMinimap = true;
+    minimapCanvas.setPointerCapture(e.pointerId);
+    panFromMinimapEvent(e);
+  });
+  minimapCanvas.addEventListener("pointermove", (e) => {
+    if (!state.draggingMinimap) return;
+    e.stopPropagation();
+    panFromMinimapEvent(e);
+  });
+  minimapCanvas.addEventListener("pointerup", (e) => {
+    e.stopPropagation();
+    state.draggingMinimap = false;
+  });
 
   function drawSamplePins() {
     if (!state.samples.length && !state.negativeSamples.length) return;
@@ -1886,8 +2495,13 @@
     ctx.restore();
   }
 
-  function drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH) {
-    if (!state.liveStrokeHasPixels || (effectiveMode !== "after" && effectiveMode !== "split")) return;
+  function drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH, originX = state.panX) {
+    if (
+      !state.liveStrokeHasPixels ||
+      (effectiveMode !== "after" && effectiveMode !== "split" && effectiveMode !== "sidebyside")
+    ) {
+      return;
+    }
     if (!state.cleanedImg || !state.origImg) return;
 
     ctx.save();
@@ -1896,10 +2510,14 @@
       ctx.beginPath();
       ctx.rect(splitX, 0, rect.width - splitX, rect.height);
       ctx.clip();
+    } else if (effectiveMode === "sidebyside") {
+      const midX = rect.width * 0.5;
+      ctx.beginPath();
+      ctx.rect(midX, 0, rect.width - midX, rect.height);
+      ctx.clip();
     }
 
     if (state.tool === "restore") {
-      // Live 60fps preview of original pixels painted back onto the cleaned image
       const comp = state.liveStrokeCompCanvas;
       if (comp.width !== state.prevW || comp.height !== state.prevH) {
         comp.width = state.prevW;
@@ -1913,18 +2531,129 @@
       cg.globalCompositeOperation = "destination-in";
       cg.drawImage(state.liveStrokeCanvas, 0, 0, comp.width, comp.height);
       cg.restore();
-      ctx.drawImage(comp, state.panX, state.panY, drawW, drawH);
+      ctx.drawImage(comp, originX, state.panY, drawW, drawH);
     } else if (state.tool === "touchup") {
       ctx.globalAlpha = 0.45;
-      ctx.drawImage(state.liveStrokeCanvas, state.panX, state.panY, drawW, drawH);
+      ctx.drawImage(state.liveStrokeCanvas, originX, state.panY, drawW, drawH);
     }
+    ctx.restore();
+  }
+
+  function getActiveMaskOverlaySource() {
+    if (!state.maskImg) return null;
+    if (state.maskColorMode === "red") return state.maskImg;
+    if (state.maskTintCanvas.width === 0) rebuildMaskTintCanvas();
+    return state.maskTintCanvas;
+  }
+
+  function drawLassoOverlay() {
+    const pts = state.lassoPoints;
+    if (state.tool !== "lasso" || !pts.length || state.viewMode !== "mask") return;
+
+    ctx.save();
+    const screenPts = pts.map((p) => imgToScreen(p.x, p.y));
+    ctx.beginPath();
+    ctx.moveTo(screenPts[0].x, screenPts[0].y);
+    for (let i = 1; i < screenPts.length; i++) {
+      ctx.lineTo(screenPts[i].x, screenPts[i].y);
+    }
+    if (state.lassoMode === "poly" && state.hoverScreenX !== null && state.hoverScreenY !== null) {
+      ctx.lineTo(state.hoverScreenX, state.hoverScreenY);
+    }
+    if (screenPts.length >= 3) {
+      ctx.closePath();
+      ctx.fillStyle = "rgba(52, 211, 153, 0.22)";
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.72)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.strokeStyle = "#34d399";
+    ctx.lineWidth = 1.6;
+    if (state.lassoMode === "poly") {
+      ctx.setLineDash([5, 4]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (state.lassoMode === "poly") {
+      for (let i = 0; i < screenPts.length; i++) {
+        ctx.beginPath();
+        ctx.arc(screenPts[i].x, screenPts[i].y, i === 0 ? 4.5 : 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = i === 0 ? "#ffffff" : "#34d399";
+        ctx.fill();
+        ctx.strokeStyle = "#064e3b";
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+      }
+      if (
+        screenPts.length >= 3 &&
+        state.hoverScreenX !== null &&
+        Math.hypot(state.hoverScreenX - screenPts[0].x, state.hoverScreenY - screenPts[0].y) <= 12
+      ) {
+        ctx.beginPath();
+        ctx.arc(screenPts[0].x, screenPts[0].y, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = "#39ff14";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawBlobRipples() {
+    if (!state.blobRipples.length || state.viewMode !== "mask") return;
+    const now = performance.now();
+    ctx.save();
+    state.blobRipples = state.blobRipples.filter((r) => {
+      const age = (now - r.t0) / 260;
+      if (age >= 1) return false;
+      const sp = imgToScreen(r.x, r.y);
+      const rad = 6 + age * 28;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, rad, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(79, 179, 255, ${(1 - age) * 0.9})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      return true;
+    });
+    ctx.restore();
+    if (state.blobRipples.length && !state.blobRippleRaf) {
+      state.blobRippleRaf = requestAnimationFrame(() => {
+        state.blobRippleRaf = null;
+        render();
+      });
+    }
+  }
+
+  function drawPaneTag(label, x, y) {
+    ctx.save();
+    ctx.font = "600 9.5px 'Segoe UI', sans-serif";
+    const padX = 6;
+    const tw = ctx.measureText(label).width;
+    const bw = tw + padX * 2;
+    const bh = 18;
+    ctx.fillStyle = "rgba(20, 20, 20, 0.8)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, bw, bh, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#e5e5e5";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x + padX, y + bh / 2 + 0.5);
     ctx.restore();
   }
 
   function render() {
     const rect = stage.getBoundingClientRect();
     ctx.clearRect(0, 0, rect.width, rect.height);
-    if (!state.origImg) return;
+    if (!state.origImg) {
+      renderMinimap();
+      return;
+    }
 
     ctx.save();
     ctx.imageSmoothingEnabled = state.zoom < 2.5;
@@ -1933,8 +2662,65 @@
     const drawH = state.prevH * state.zoom;
 
     const effectiveMode = state.holdBefore ? "before" : state.viewMode;
+    const afterSrc = getActiveAfterImage();
+    let activeOverlayOriginX = state.panX;
 
-    if (effectiveMode === "split" && state.cleanedImg) {
+    if (effectiveMode === "sidebyside" && state.cleanedImg) {
+      const midX = rect.width * 0.5;
+      const ox0 = state.panX - rect.width * 0.25;
+      const ox1 = state.panX + rect.width * 0.25;
+      activeOverlayOriginX = ox1;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, midX, rect.height);
+      ctx.clip();
+      ctx.drawImage(state.origImg, ox0, state.panY, drawW, drawH);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(midX, 0, rect.width - midX, rect.height);
+      ctx.clip();
+      ctx.drawImage(afterSrc, ox1, state.panY, drawW, drawH);
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(midX, 0);
+      ctx.lineTo(midX, rect.height);
+      ctx.stroke();
+      ctx.restore();
+
+      const tagY = stage.classList.contains("has-ctx-dock") ? 52 : 12;
+      drawPaneTag(t("split_before"), 64, tagY);
+      drawPaneTag(t("split_after"), midX + 12, tagY);
+
+      if (
+        POST_TOOLS.includes(state.tool) &&
+        !state.spaceHeld &&
+        state.hoverScreenX !== null &&
+        state.hoverScreenY !== null
+      ) {
+        const hoverPane = state.hoverScreenX < midX ? "left" : "right";
+        const mirrorPane = hoverPane === "left" ? "right" : "left";
+        const pt = screenToImg(state.hoverScreenX, state.hoverScreenY, { pane: hoverPane });
+        const mp = imgToScreen(pt.x, pt.y, { pane: mirrorPane });
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(mirrorPane === "left" ? 0 : midX, 0, midX, rect.height);
+        ctx.clip();
+        ctx.beginPath();
+        ctx.arc(mp.x, mp.y, Math.max(4, state.brushRadius * 0.85), 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.setLineDash([3, 3]);
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    } else if (effectiveMode === "split" && state.cleanedImg) {
       const splitX = rect.width * state.splitPos;
 
       ctx.save();
@@ -1948,39 +2734,60 @@
       ctx.beginPath();
       ctx.rect(splitX, 0, rect.width - splitX, rect.height);
       ctx.clip();
-      ctx.drawImage(state.cleanedImg, state.panX, state.panY, drawW, drawH);
+      ctx.drawImage(afterSrc, state.panX, state.panY, drawW, drawH);
       ctx.restore();
     } else if (effectiveMode === "after" && state.cleanedImg) {
-      ctx.drawImage(state.cleanedImg, state.panX, state.panY, drawW, drawH);
+      ctx.drawImage(afterSrc, state.panX, state.panY, drawW, drawH);
+    } else if (effectiveMode === "mask" && state.maskColorMode === "bw") {
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(state.panX, state.panY, drawW, drawH);
     } else {
       ctx.drawImage(state.origImg, state.panX, state.panY, drawW, drawH);
     }
 
-    drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH);
+    drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH, activeOverlayOriginX);
 
     if (effectiveMode === "mask") {
-      if (state.maskImg && state.maskOpacity > 0.01) {
+      const maskSrc = getActiveMaskOverlaySource();
+      if (state.maskColorMode === "bw") {
+        if (maskSrc) {
+          ctx.drawImage(maskSrc, state.panX, state.panY, drawW, drawH);
+        }
         ctx.save();
-        ctx.globalAlpha = state.maskOpacity;
-        ctx.drawImage(state.maskImg, state.panX, state.panY, drawW, drawH);
+        ctx.globalAlpha = 0.25;
+        ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
+        ctx.restore();
+        ctx.save();
+        ctx.globalAlpha = 0.6;
+        ctx.drawImage(state.addCanvas, state.panX, state.panY, drawW, drawH);
+        ctx.restore();
+      } else {
+        if (maskSrc && state.maskOpacity > 0.01) {
+          ctx.save();
+          ctx.globalAlpha = state.maskOpacity;
+          ctx.drawImage(maskSrc, state.panX, state.panY, drawW, drawH);
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.globalAlpha = 0.45;
+        ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
+        ctx.restore();
+
+        ctx.save();
+        ctx.globalAlpha = 0.40;
+        ctx.drawImage(state.addCanvas, state.panX, state.panY, drawW, drawH);
         ctx.restore();
       }
-      ctx.save();
-      ctx.globalAlpha = 0.45;
-      ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
-      ctx.restore();
-
-      ctx.save();
-      ctx.globalAlpha = 0.40;
-      ctx.drawImage(state.addCanvas, state.panX, state.panY, drawW, drawH);
-      ctx.restore();
 
       drawSamplePins();
+      drawLassoOverlay();
+      drawBlobRipples();
     }
 
     drawEyedropperLoupe(rect);
 
     ctx.restore();
+    renderMinimap();
   }
 
   // ---------- Precision Open-Center Reticle + 5x Magnifying Loupe ----------
@@ -2050,23 +2857,26 @@
 
       // Draw magnified crisp pixels centered precisely on (pt.x, pt.y)
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(
-        state.origImg,
-        pt.x - srcHalf,
-        pt.y - srcHalf,
-        srcHalf * 2,
-        srcHalf * 2,
-        lx - r,
-        ly - r,
-        r * 2,
-        r * 2
-      );
-
-      // Subtle red mask preview inside loupe too when editing mask
-      if (state.viewMode === "mask" && state.maskImg && state.maskOpacity > 0.01) {
-        ctx.globalAlpha = state.maskOpacity * 0.65;
+      if (state.viewMode === "mask" && state.maskColorMode === "bw") {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
+        const maskSrc = getActiveMaskOverlaySource();
+        if (maskSrc) {
+          ctx.drawImage(
+            maskSrc,
+            pt.x - srcHalf,
+            pt.y - srcHalf,
+            srcHalf * 2,
+            srcHalf * 2,
+            lx - r,
+            ly - r,
+            r * 2,
+            r * 2
+          );
+        }
+      } else {
         ctx.drawImage(
-          state.maskImg,
+          state.origImg,
           pt.x - srcHalf,
           pt.y - srcHalf,
           srcHalf * 2,
@@ -2076,7 +2886,23 @@
           r * 2,
           r * 2
         );
-        ctx.globalAlpha = 1.0;
+
+        const maskSrc = getActiveMaskOverlaySource();
+        if (state.viewMode === "mask" && maskSrc && state.maskOpacity > 0.01) {
+          ctx.globalAlpha = state.maskOpacity * 0.65;
+          ctx.drawImage(
+            maskSrc,
+            pt.x - srcHalf,
+            pt.y - srcHalf,
+            srcHalf * 2,
+            srcHalf * 2,
+            lx - r,
+            ly - r,
+            r * 2,
+            r * 2
+          );
+          ctx.globalAlpha = 1.0;
+        }
       }
 
       // Magnified 1-pixel target box in center of loupe
@@ -2144,27 +2970,32 @@
     state.draggingSplit = false;
   });
 
-  // ---------- Brush, Eyedropper & Pan/Zoom Interactions ----------
+  // ---------- Brush, Eyedropper, Lasso & Pan/Zoom Interactions ----------
   const BRUSH_TOOLS = ["protect", "add", "erase", "touchup", "restore"];
   const POST_TOOLS = ["touchup", "restore"];
-  const MASK_TOOLS = ["eyedropper", "protect", "add", "erase"];
+  const MASK_TOOLS = ["eyedropper", "protect", "lasso", "add", "erase"];
 
   function setTool(tool) {
     if (POST_TOOLS.includes(tool) && !state.cleanedImg) {
       return;
     }
+    if (tool !== "lasso") {
+      clearLasso();
+    }
     state.tool = tool;
-    for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
+    for (const tName of ALL_TOOLS) {
       $(`tool-${tName}`).classList.toggle("active", tName === tool);
     }
     const isBrush = BRUSH_TOOLS.includes(tool) && !state.spaceHeld;
     const isEye = tool === "eyedropper" && !state.spaceHeld;
+    const isLasso = tool === "lasso" && !state.spaceHeld;
     canvas.classList.toggle("painting", isBrush);
     canvas.classList.toggle("eyedropper", isEye);
+    canvas.classList.toggle("lasso", isLasso);
     if (!isBrush) brushCursor.classList.add("hidden");
 
     if (POST_TOOLS.includes(tool) && state.origImg) {
-      if (state.viewMode !== "after" && state.viewMode !== "split") {
+      if (state.viewMode !== "after" && state.viewMode !== "split" && state.viewMode !== "sidebyside") {
         setViewMode("after");
       }
     } else if (MASK_TOOLS.includes(tool) && state.origImg && state.viewMode !== "mask") {
@@ -2186,6 +3017,7 @@
   $("tool-pan").addEventListener("click", () => setTool("pan"));
   $("tool-eyedropper").addEventListener("click", () => setTool("eyedropper"));
   $("tool-protect").addEventListener("click", () => setTool("protect"));
+  $("tool-lasso").addEventListener("click", () => setTool("lasso"));
   $("tool-add").addEventListener("click", () => setTool("add"));
   $("tool-erase").addEventListener("click", () => setTool("erase"));
   $("tool-touchup").addEventListener("click", () => setTool("touchup"));
@@ -2194,17 +3026,151 @@
   function snapshotMaskState() {
     const pCtx = state.protectCanvas.getContext("2d");
     const aCtx = state.addCanvas.getContext("2d");
+    const bCtx = state.blobExcludeCanvas.getContext("2d");
     return {
       protect: pCtx.getImageData(0, 0, state.prevW, state.prevH),
       add: aCtx.getImageData(0, 0, state.prevW, state.prevH),
+      blobExclude: bCtx.getImageData(0, 0, state.prevW, state.prevH),
     };
   }
 
   function applyMaskSnapshot(snap) {
     state.protectCanvas.getContext("2d").putImageData(snap.protect, 0, 0);
     state.addCanvas.getContext("2d").putImageData(snap.add, 0, 0);
+    if (snap.blobExclude) {
+      state.blobExcludeCanvas.getContext("2d").putImageData(snap.blobExclude, 0, 0);
+    }
     scheduleMaskUpdate(10, true);
     render();
+  }
+
+  function commitLassoPolygon() {
+    const pts = state.lassoPoints;
+    if (pts.length < 3 || !state.sessionId) {
+      clearLasso();
+      render();
+      return;
+    }
+    pushUndo();
+    const fillPoly = (c, color, erase) => {
+      const g = c.getContext("2d");
+      g.save();
+      g.globalCompositeOperation = erase ? "destination-out" : "source-over";
+      g.fillStyle = color;
+      g.beginPath();
+      g.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) g.lineTo(pts[i].x, pts[i].y);
+      g.closePath();
+      g.fill();
+      g.restore();
+    };
+    fillPoly(state.protectCanvas, "rgba(52, 211, 153, 1)", false);
+    fillPoly(state.addCanvas, "rgba(0, 0, 0, 1)", true);
+    fillPoly(state.blobExcludeCanvas, "rgba(0, 0, 0, 1)", true);
+    clearLasso();
+    scheduleMaskUpdate(15, true);
+    render();
+    setStatus(t("status_lasso_applied"));
+  }
+
+  function removeMaskBlobAt(imgX, imgY) {
+    const alpha = state.lastMaskAlpha;
+    const w = state.prevW;
+    const h = state.prevH;
+    if (!alpha || !w || !h) return false;
+
+    const cx = Math.round(imgX);
+    const cy = Math.round(imgY);
+    const tol = Math.max(2, Math.min(10, Math.round(5 / Math.max(0.25, state.zoom))));
+
+    let seedX = -1;
+    let seedY = -1;
+    let bestD2 = Infinity;
+    for (let dy = -tol; dy <= tol; dy++) {
+      const ny = cy + dy;
+      if (ny < 0 || ny >= h) continue;
+      for (let dx = -tol; dx <= tol; dx++) {
+        const nx = cx + dx;
+        if (nx < 0 || nx >= w) continue;
+        const d2 = dx * dx + dy * dy;
+        if (d2 <= tol * tol && d2 < bestD2 && alpha[ny * w + nx] > 127) {
+          bestD2 = d2;
+          seedX = nx;
+          seedY = ny;
+        }
+      }
+    }
+    if (seedX < 0) {
+      setStatus(t("status_blob_miss"));
+      return false;
+    }
+
+    const n = w * h;
+    const visited = new Uint8Array(n);
+    const queue = new Int32Array(Math.min(n, 500000));
+    let head = 0;
+    let tail = 0;
+    const startIdx = seedY * w + seedX;
+    visited[startIdx] = 1;
+    queue[tail++] = startIdx;
+
+    while (head < tail && tail < queue.length - 8) {
+      const idx = queue[head++];
+      const x = idx % w;
+      const y = (idx - x) / w;
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= h) continue;
+        const row = ny * w;
+        for (let ox = -1; ox <= 1; ox++) {
+          if (ox === 0 && oy === 0) continue;
+          const nx = x + ox;
+          if (nx < 0 || nx >= w) continue;
+          const nidx = row + nx;
+          if (!visited[nidx] && alpha[nidx] > 127) {
+            visited[nidx] = 1;
+            queue[tail++] = nidx;
+          }
+        }
+      }
+    }
+
+    pushUndo();
+    const bg = state.blobExcludeCanvas.getContext("2d", { willReadFrequently: true });
+    const bImg = bg.getImageData(0, 0, w, h);
+    const bd = bImg.data;
+    const ag = state.addCanvas.getContext("2d", { willReadFrequently: true });
+    const aImg = ag.getImageData(0, 0, w, h);
+    const ad = aImg.data;
+
+    for (let i = 0; i < tail; i++) {
+      const idx = queue[i];
+      alpha[idx] = 0;
+      const x = idx % w;
+      const y = (idx - x) / w;
+      ad[idx * 4 + 3] = 0;
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = y + oy;
+        if (ny < 0 || ny >= h) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = x + ox;
+          if (nx < 0 || nx >= w) continue;
+          const p = (ny * w + nx) * 4;
+          bd[p] = 52;
+          bd[p + 1] = 211;
+          bd[p + 2] = 153;
+          bd[p + 3] = 255;
+        }
+      }
+    }
+    bg.putImageData(bImg, 0, 0);
+    ag.putImageData(aImg, 0, 0);
+
+    state.blobRipples.push({ x: seedX, y: seedY, t0: performance.now() });
+    scheduleMaskUpdate(10, true);
+    render();
+    setStatus(t("status_blob_removed", { px: tail }));
+    return true;
   }
 
   function pushUndo() {
@@ -2229,6 +3195,7 @@
       state.canPostRedo = !!data.can_redo;
       if (data.changed && data.cleaned_url) {
         state.cleanedImg = await loadImg(data.cleaned_url);
+        state.speckCacheKey = "";
         render();
         setStatus(t(isUndo ? "status_post_undo" : "status_post_redo"));
       }
@@ -2273,6 +3240,7 @@
     pushUndo();
     state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    state.blobExcludeCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     scheduleMaskUpdate(10, true);
     render();
   });
@@ -2355,14 +3323,36 @@
     if (state.tool === "protect") {
       drawOn(state.protectCanvas, "rgba(52, 211, 153, 1)", false);
       drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
+      drawOn(state.blobExcludeCanvas, "rgba(0,0,0,1)", true);
     } else if (state.tool === "add") {
       drawOn(state.addCanvas, "rgba(251, 86, 96, 1)", false);
       drawOn(state.protectCanvas, "rgba(0,0,0,1)", true);
+      drawOn(state.blobExcludeCanvas, "rgba(0,0,0,1)", true);
     } else if (state.tool === "erase") {
       drawOn(state.protectCanvas, "rgba(0,0,0,1)", true);
       drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
+      drawOn(state.blobExcludeCanvas, "rgba(0,0,0,1)", true);
     } else if (state.tool === "restore") {
-      drawOn(state.liveStrokeCanvas, "rgba(255,255,255,1)", false);
+      const g = state.liveStrokeCanvas.getContext("2d");
+      const dist = Math.hypot(p1.x - p0.x, p1.y - p0.y);
+      const step = Math.max(1.0, r * 0.18);
+      const steps = Math.max(1, Math.ceil(dist / step));
+      const hRatio = Math.max(0, Math.min(0.98, state.brushHardness / 100));
+      g.save();
+      g.globalCompositeOperation = "source-over";
+      for (let i = 0; i <= steps; i++) {
+        const frac = i / steps;
+        const cx = p0.x + (p1.x - p0.x) * frac;
+        const cy = p0.y + (p1.y - p0.y) * frac;
+        const grad = g.createRadialGradient(cx, cy, r * hRatio, cx, cy, Math.max(r * hRatio + 0.5, r));
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = grad;
+        g.beginPath();
+        g.arc(cx, cy, r, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
       state.liveStrokeHasPixels = true;
     } else if (state.tool === "touchup") {
       drawOn(state.liveStrokeCanvas, "rgba(79,179,255,1)", false);
@@ -2379,6 +3369,7 @@
     const tool = state.tool;
     const pts = state.liveStrokePoints.slice();
     const radiusNorm = (state.brushRadius / state.zoom) / Math.max(1, Math.max(state.prevW, state.prevH));
+    const hardnessNorm = Math.max(0, Math.min(1, state.brushHardness / 100.0));
     state.postEditBusy = true;
     syncUndoRedoButtons();
     setStatus(t(tool === "restore" ? "status_restoring" : "status_touchup_busy"));
@@ -2390,13 +3381,14 @@
           : `/api/session/${state.sessionId}/touchup-stroke`;
       const body =
         tool === "restore"
-          ? { points: pts, radius_norm: radiusNorm, feather_ratio: 0.25 }
+          ? { points: pts, radius_norm: radiusNorm, hardness: hardnessNorm }
           : {
               points: pts,
               radius_norm: radiusNorm,
               method: $("healer-select").value,
               grain_match: parseInt($("grain-match").value, 10) / 100.0,
               feather_sigma: 1.4,
+              hardness: hardnessNorm,
             };
       const res = await fetch(endpoint, {
         method: "POST",
@@ -2409,6 +3401,7 @@
       }
       const data = await res.json();
       state.cleanedImg = await loadImg(data.cleaned_url);
+      state.speckCacheKey = "";
       state.canPostUndo = !!data.can_undo;
       state.canPostRedo = !!data.can_redo;
       clearLiveStroke();
@@ -2429,7 +3422,9 @@
   }
 
   function updateBrushCursor(clientX, clientY) {
-    const isBrush = BRUSH_TOOLS.includes(state.tool) && !state.spaceHeld && state.origImg;
+    const showAltBlob = state.altHeld && state.viewMode === "mask" && state.tool !== "eyedropper" && !state.spaceHeld;
+    canvas.classList.toggle("alt-remove-blob", showAltBlob);
+    const isBrush = BRUSH_TOOLS.includes(state.tool) && !state.spaceHeld && !showAltBlob && state.origImg;
     if (!isBrush) {
       brushCursor.classList.add("hidden");
       return;
@@ -2449,6 +3444,13 @@
       touchup: "#4fb3ff",
     };
     brushCursor.style.borderColor = colorMap[state.tool] || "#ffffff";
+    const showInner = POST_TOOLS.includes(state.tool);
+    brushCursorInner.classList.toggle("hidden", !showInner);
+    if (showInner) {
+      const innerD = Math.max(2, d * (state.brushHardness / 100));
+      brushCursorInner.style.width = `${innerD}px`;
+      brushCursorInner.style.height = `${innerD}px`;
+    }
   }
 
   canvas.addEventListener("pointerdown", (e) => {
@@ -2466,6 +3468,36 @@
       return;
     }
 
+    if (e.button === 0 && e.altKey && state.viewMode === "mask" && state.tool !== "eyedropper") {
+      const pt = screenToImg(sx, sy);
+      if (pt.x >= 0 && pt.x <= state.prevW && pt.y >= 0 && pt.y <= state.prevH) {
+        removeMaskBlobAt(pt.x, pt.y);
+      }
+      return;
+    }
+
+    if (e.button === 0 && state.tool === "lasso") {
+      if (state.viewMode !== "mask") setViewMode("mask");
+      const pt = screenToImg(sx, sy);
+      if (state.lassoMode === "poly" && state.lassoPoints.length >= 3) {
+        const sp0 = imgToScreen(state.lassoPoints[0].x, state.lassoPoints[0].y);
+        if (Math.hypot(sx - sp0.x, sy - sp0.y) <= 12) {
+          commitLassoPolygon();
+          return;
+        }
+      }
+      state.lassoPointerDown = true;
+      state.lassoDragStartScreen = { x: sx, y: sy };
+      if (!state.lassoMode) {
+        state.lassoMode = "poly";
+        state.lassoPoints = [pt];
+      } else if (state.lassoMode === "poly") {
+        state.lassoPoints.push(pt);
+      }
+      render();
+      return;
+    }
+
     if (e.button === 0 && state.tool === "eyedropper") {
       const pt = screenToImg(sx, sy);
       if (pt.x >= 0 && pt.x <= state.prevW && pt.y >= 0 && pt.y <= state.prevH) {
@@ -2478,10 +3510,13 @@
 
     if (e.button === 0 && POST_TOOLS.includes(state.tool)) {
       if (!state.cleanedImg || state.postEditBusy) return;
-      if (state.viewMode !== "after" && state.viewMode !== "split") {
+      if (state.viewMode !== "after" && state.viewMode !== "split" && state.viewMode !== "sidebyside") {
         setViewMode("after");
       }
-      const pt = screenToImg(sx, sy);
+      const pt = state.viewMode === "sidebyside"
+        ? screenToImg(sx, sy, { pane: "right" })
+        : screenToImg(sx, sy);
+      if (state.viewMode === "sidebyside" && sx < rect.width * 0.5) return;
       if (pt.x < 0 || pt.x > state.prevW || pt.y < 0 || pt.y > state.prevH) return;
       clearLiveStroke();
       state.isPainting = true;
@@ -2505,6 +3540,13 @@
     }
   });
 
+  canvas.addEventListener("dblclick", (e) => {
+    if (state.tool === "lasso" && state.lassoMode === "poly" && state.lassoPoints.length >= 3) {
+      e.preventDefault();
+      commitLassoPolygon();
+    }
+  });
+
   canvas.addEventListener("pointermove", (e) => {
     updateBrushCursor(e.clientX, e.clientY);
     if (!state.origImg) return;
@@ -2522,8 +3564,29 @@
       return;
     }
 
+    if (state.tool === "lasso" && state.lassoPointerDown && state.lassoDragStartScreen) {
+      const moved = Math.hypot(
+        state.hoverScreenX - state.lassoDragStartScreen.x,
+        state.hoverScreenY - state.lassoDragStartScreen.y
+      );
+      if (state.lassoMode === "poly" && moved > 6) {
+        state.lassoMode = "freehand";
+      }
+      if (state.lassoMode === "freehand") {
+        const pt = screenToImg(state.hoverScreenX, state.hoverScreenY);
+        const last = state.lassoPoints[state.lassoPoints.length - 1];
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 2.0) {
+          state.lassoPoints.push(pt);
+          render();
+        }
+        return;
+      }
+    }
+
     if (state.isPainting) {
-      const pt = screenToImg(state.hoverScreenX, state.hoverScreenY);
+      const pt = state.viewMode === "sidebyside" && POST_TOOLS.includes(state.tool)
+        ? screenToImg(state.hoverScreenX, state.hoverScreenY, { pane: "right" })
+        : screenToImg(state.hoverScreenX, state.hoverScreenY);
       if (POST_TOOLS.includes(state.tool)) {
         const prev = state.lastImgPt;
         if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 1.5) {
@@ -2542,7 +3605,11 @@
       return;
     }
 
-    if (state.tool === "eyedropper" && !state.spaceHeld) {
+    if (
+      (state.tool === "eyedropper" && !state.spaceHeld) ||
+      (state.tool === "lasso" && state.lassoMode === "poly") ||
+      (state.viewMode === "sidebyside" && POST_TOOLS.includes(state.tool))
+    ) {
       render();
     }
   });
@@ -2551,6 +3618,14 @@
     if (state.isPanning) {
       state.isPanning = false;
       canvas.classList.remove("panning");
+    }
+    if (state.tool === "lasso" && state.lassoPointerDown) {
+      state.lassoPointerDown = false;
+      state.lassoDragStartScreen = null;
+      if (state.lassoMode === "freehand") {
+        commitLassoPolygon();
+      }
+      return;
     }
     if (state.isPainting) {
       state.isPainting = false;
@@ -2606,9 +3681,12 @@
       state.hoverScreenX = sx;
       state.hoverScreenY = sy;
       const before = screenToImg(sx, sy);
+      const is2Up = state.viewMode === "sidebyside" && state.cleanedImg && !state.holdBefore;
+      const oxBefore = is2Up ? getActiveOriginX(sx, rect) : state.panX;
       const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
       state.zoom = Math.max(0.08, Math.min(8.0, state.zoom * factor));
-      state.panX = sx - before.x * state.zoom;
+      const newOx = sx - before.x * state.zoom;
+      state.panX = is2Up ? state.panX + (newOx - oxBefore) : newOx;
       state.panY = sy - before.y * state.zoom;
       updateZoomLabel();
       render();
@@ -2717,6 +3795,46 @@
   });
   syncSliderFill($("brush-size"));
 
+  function setBrushHardness(val, { showHud = false } = {}) {
+    const clamped = Math.max(0, Math.min(100, Math.round(val)));
+    state.brushHardness = clamped;
+    $("brush-hardness").value = String(clamped);
+    $("brush-hardness-val").textContent = `${clamped}%`;
+    syncSliderFill($("brush-hardness"));
+    if (POST_TOOLS.includes(state.tool) && !brushCursor.classList.contains("hidden")) {
+      const innerD = Math.max(2, state.brushRadius * 2 * (clamped / 100));
+      brushCursorInner.style.width = `${innerD}px`;
+      brushCursorInner.style.height = `${innerD}px`;
+    }
+    if (showHud) {
+      brushHud.textContent = `${t("lbl_hardness")} ${clamped}%`;
+      brushHud.style.left = `${Math.max(12, Math.min(stage.clientWidth - 110, (state.hoverScreenX || stage.clientWidth * 0.5) + 18))}px`;
+      brushHud.style.top = `${Math.max(12, (state.hoverScreenY || stage.clientHeight * 0.5) - 26)}px`;
+      brushHud.classList.remove("hidden");
+      if (state.brushHudTimer) clearTimeout(state.brushHudTimer);
+      state.brushHudTimer = setTimeout(() => brushHud.classList.add("hidden"), 700);
+    }
+  }
+
+  $("brush-hardness").addEventListener("input", (e) => setBrushHardness(parseInt(e.target.value, 10)));
+  $("brush-hardness").addEventListener("dblclick", (e) => {
+    setBrushHardness(parseInt(e.target.dataset.default || "50", 10));
+  });
+  syncSliderFill($("brush-hardness"));
+
+  $("speck-gain").addEventListener("input", (e) => {
+    state.speckGain = parseInt(e.target.value, 10);
+    $("speck-gain-val").textContent = `${state.speckGain}×`;
+    syncSliderFill(e.target);
+    state.speckCacheKey = "";
+    render();
+  });
+  $("speck-gain").addEventListener("dblclick", (e) => {
+    e.target.value = e.target.dataset.default || "14";
+    e.target.dispatchEvent(new Event("input"));
+  });
+  syncSliderFill($("speck-gain"));
+
   $("brush-size").addEventListener("dblclick", (e) => {
     setBrushRadius(parseInt(e.target.dataset.default || "48", 10));
   });
@@ -2811,7 +3929,19 @@
       state.shiftHeld = true;
       if (state.tool === "eyedropper") render();
     }
-    if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
+    if (e.key === "Alt") {
+      state.altHeld = true;
+      if (state.origImg && state.viewMode === "mask" && state.tool !== "eyedropper") {
+        canvas.classList.add("alt-remove-blob");
+        brushCursor.classList.add("hidden");
+      }
+    }
+    const tag = e.target.tagName;
+    const isTextInput =
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      (tag === "INPUT" && !["range", "checkbox", "radio", "button"].includes((e.target.type || "").toLowerCase()));
+    if (isTextInput) return;
     if (!$("app-dialog-modal").classList.contains("hidden")) {
       return;
     }
@@ -2832,23 +3962,88 @@
       }
       return;
     }
+
     const lowerKey = e.key.toLowerCase();
+    const hasAccel = e.ctrlKey || e.metaKey;
+
+    if (e.key === "Escape") {
+      if (!$("recent-dropdown").classList.contains("hidden")) {
+        closeRecentDropdown();
+        return;
+      }
+      if (state.lassoPoints.length) {
+        clearLasso();
+        render();
+        setStatus(t("status_lasso_cancelled"));
+        return;
+      }
+    }
+
+    if (hasAccel && !e.altKey) {
+      if (lowerKey === "o") {
+        e.preventDefault();
+        triggerOpenPhoto();
+        return;
+      }
+      if (lowerKey === "s") {
+        e.preventDefault();
+        if (state.cleanedImg) {
+          triggerExport({ forceSaveAs: e.shiftKey });
+        } else {
+          setStatus(t("status_clean_before_save"));
+        }
+        return;
+      }
+      if (e.key === "0") {
+        e.preventDefault();
+        fitToView();
+        return;
+      }
+      if (e.key === "1") {
+        e.preventDefault();
+        zoomTo100();
+        return;
+      }
+      if (lowerKey === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (lowerKey === "y") {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      return;
+    }
+
+    if (e.altKey) return;
+
+    if (state.tool === "lasso" && state.lassoMode === "poly" && state.lassoPoints.length > 0) {
+      if (e.key === "Enter" && state.lassoPoints.length >= 3) {
+        e.preventDefault();
+        commitLassoPolygon();
+        return;
+      }
+      if (e.key === "Backspace") {
+        e.preventDefault();
+        state.lassoPoints.pop();
+        if (!state.lassoPoints.length) state.lassoMode = null;
+        render();
+        return;
+      }
+    }
+
     if (e.code === "Space") {
       e.preventDefault();
       state.spaceHeld = true;
-      canvas.classList.remove("painting");
-      canvas.classList.remove("eyedropper");
+      canvas.classList.remove("painting", "eyedropper", "lasso");
       brushCursor.classList.add("hidden");
-    } else if ((e.ctrlKey || e.metaKey) && lowerKey === "z") {
-      e.preventDefault();
-      if (e.shiftKey) {
-        handleRedo();
-      } else {
-        handleUndo();
-      }
-    } else if ((e.ctrlKey || e.metaKey) && lowerKey === "y") {
-      e.preventDefault();
-      handleRedo();
+    } else if (e.shiftKey && (e.key === "{" || e.key === "[")) {
+      setBrushHardness(state.brushHardness - 10, { showHud: true });
+    } else if (e.shiftKey && (e.key === "}" || e.key === "]")) {
+      setBrushHardness(state.brushHardness + 10, { showHud: true });
     } else if (lowerKey === "h") {
       setTool("pan");
     } else if (lowerKey === "i") {
@@ -2857,6 +4052,8 @@
       runAutoProtect();
     } else if (lowerKey === "p") {
       setTool("protect");
+    } else if (lowerKey === "l") {
+      setTool("lasso");
     } else if (lowerKey === "a") {
       setTool("add");
     } else if (lowerKey === "e") {
@@ -2865,6 +4062,10 @@
       if (state.cleanedImg) setTool("touchup");
     } else if (lowerKey === "r") {
       if (state.cleanedImg) setTool("restore");
+    } else if (lowerKey === "o") {
+      cycleMaskColorMode();
+    } else if (lowerKey === "v") {
+      if (state.cleanedImg) toggleSpeckFinder();
     } else if (lowerKey === "m") {
       if (state.viewMode === "mask" && state.cleanedImg) {
         setViewMode("split");
@@ -2896,10 +4097,15 @@
       state.shiftHeld = false;
       if (state.tool === "eyedropper") render();
     }
+    if (e.key === "Alt") {
+      state.altHeld = false;
+      canvas.classList.remove("alt-remove-blob");
+    }
     if (e.code === "Space") {
       state.spaceHeld = false;
       canvas.classList.toggle("painting", BRUSH_TOOLS.includes(state.tool));
       canvas.classList.toggle("eyedropper", state.tool === "eyedropper");
+      canvas.classList.toggle("lasso", state.tool === "lasso");
     } else if (e.key === "\\") {
       state.holdBefore = false;
       if (state.viewMode === "split" && state.cleanedImg) {
@@ -2913,6 +4119,10 @@
     if (state.shiftHeld) {
       state.shiftHeld = false;
       if (state.tool === "eyedropper") render();
+    }
+    if (state.altHeld) {
+      state.altHeld = false;
+      canvas.classList.remove("alt-remove-blob");
     }
   });
 
@@ -2962,24 +4172,29 @@
   renderPhotoMeta();
   setStatus(t("status_ready"));
   setShareTrainingConsent(state.shareTrainingEnabled, false);
+  setMaskColorMode(state.maskColorMode, { announce: false });
   renderSampleChips();
   syncFloatingContextDock();
   syncFooterDock();
   refreshStatus();
+  refreshRecentFiles();
   checkForUpdates();
 
-  // Auto-open photo passed via command line / "Open With -> Gırgır"
+  // Auto-open photo passed via command line / "Open With -> Gırgır" / Lightroom Edit In
   fetch("/api/startup-file")
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (data && data.path) {
-        openLocalPath(data.path);
+        openLocalPath(data.path, { launchedFromArg: !!data.launched_from_arg });
       }
     })
     .catch(() => {});
 
-  // Show first-launch AI training privacy & opt-out notice once
+  // Show first-launch AI training privacy & opt-out notice once;
+  // show the compact ML support notification card on every app open.
   if (!localStorage.getItem("girgir_onboarding_seen")) {
     openWelcomeConsentModal();
+  } else {
+    setTimeout(showMlSupportToast, 600);
   }
 })();
