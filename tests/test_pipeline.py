@@ -1163,3 +1163,81 @@ def test_launcher_native_window_falls_back_on_webview_error(monkeypatch, tmp_pat
     monkeypatch.setattr(launcher, "get_data_root", lambda: tmp_path)
 
     assert launcher._launch_native_window("http://127.0.0.1:9999") is False
+
+
+def test_self_updater_asset_selection_validation_and_script(tmp_path: Path):
+    from backscatter_cleaner.updater import (
+        _is_trusted_github_url,
+        build_windows_updater_script,
+        select_update_asset,
+    )
+
+    parsed = parse_release_payload(
+        {
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/example/girgir/releases/tag/v0.4.0",
+            "body": "Notes",
+            "assets": [
+                {
+                    "name": "Girgir-Setup.exe",
+                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-Setup.exe",
+                    "size": 1000,
+                },
+                {
+                    "name": "Girgir-v0.4.0-Windows-Portable.zip",
+                    "browser_download_url": "https://github.com/example/girgir/releases/download/v0.4.0/Girgir-v0.4.0-Windows-Portable.zip",
+                    "size": 900,
+                },
+            ],
+        },
+        current_version="0.3.2",
+    )
+    assert parsed["setup_url"].endswith("Girgir-Setup.exe")
+    assert parsed["portable_zip_url"].endswith("Girgir-v0.4.0-Windows-Portable.zip")
+
+    inno_dir = tmp_path / "inno"
+    inno_dir.mkdir()
+    (inno_dir / "unins000.exe").write_bytes(b"MZ")
+    assert select_update_asset(parsed, app_dir=inno_dir)[0] == "installer"
+
+    portable_dir = tmp_path / "portable"
+    portable_dir.mkdir()
+    assert select_update_asset(parsed, app_dir=portable_dir)[0] == "portable_zip"
+
+    assert _is_trusted_github_url("https://github.com/owner/repo/releases/download/v1/a.exe") is True
+    assert _is_trusted_github_url("https://objects.githubusercontent.com/some/path") is True
+    assert _is_trusted_github_url("http://github.com/owner/repo/releases/download/v1/a.exe") is False
+    assert _is_trusted_github_url("https://evil.example.com/Girgir-Setup.exe") is False
+
+    tricky_app_dir = Path(r"C:\Users\Hakkı O'Neil\AppData\Local\Programs\Girgir")
+    inst_script = build_windows_updater_script(
+        parent_pid=4321,
+        app_dir=tricky_app_dir,
+        artifact_path=tmp_path / "Girgir-Setup-0.4.0.exe",
+        kind="installer",
+        log_path=tmp_path / "girgir.log",
+    )
+    assert "Hakkı O''Neil" in inst_script
+    assert "/VERYSILENT" in inst_script
+    assert "/DIR=$AppDir" in inst_script
+
+    zip_script = build_windows_updater_script(
+        parent_pid=4321,
+        app_dir=tricky_app_dir,
+        artifact_path=tmp_path / "Girgir-v0.4.0-Portable.zip",
+        kind="portable_zip",
+        log_path=tmp_path / "girgir.log",
+    )
+    assert "Expand-Archive" in zip_script
+    assert "Copy-Item" in zip_script
+
+
+def test_update_install_endpoints_unfrozen_guard():
+    client = TestClient(create_app())
+
+    r_status = client.get("/api/update/status")
+    assert r_status.status_code == 200
+    assert r_status.json()["state"] == "idle"
+
+    r_install = client.post("/api/update/install")
+    assert r_install.status_code == 400

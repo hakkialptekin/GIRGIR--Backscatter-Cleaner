@@ -2,6 +2,19 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.3.3] - 2026-12-30
+
+### Added
+- **In-App Silent In-Place Self-Updater (Windows):** Added a 1-click **Update Now / Şimdi Güncelle** flow (`updater.py`, `server.py`, `launcher.py`, `web/index.html`, `web/app.js`, `web/i18n.js`) with `POST /api/update/install` and `GET /api/update/status`. Downloads trusted GitHub HTTPS release assets inside Gırgır with a live progress bar, validates file size and `MZ`/ZIP integrity, silently installs in-place over the existing install (`/VERYSILENT /DIR=...`) or overlays portable ZIP builds via a detached UTF-8 PowerShell helper, cleans up the temporary artifact, and automatically relaunches Gırgır while preserving AI models and user settings.
+
+### Changed
+- **Installer & Release Formatting:** Added `RestartApplications=no` to `packaging/GirgirInstaller.iss` to prevent Windows Restart Manager relaunch races during silent updates, and updated `.github/workflows/release.yml` to automatically set release title `Gırgır v<ver>` and render the bilingual Windows download header with change notes in every GitHub Release body.
+
+### Tests
+- Added 2 self-updater unit/API tests in `tests/test_pipeline.py` covering asset selection, URL allowlist validation, PowerShell Unicode/quote escaping, and unfrozen endpoint guards (26 tests total).
+
+---
+
 ## [0.3.2] - 2026-12-30
 
 ### Changed & Fixed

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import io
 import os
+import sys
 import threading
 import time
 import uuid
@@ -50,9 +51,14 @@ from .healer import (
 )
 from .io_utils import ImageData, encode_preview_image, load_image_bytes, save_image_bytes
 from .mask_ops import MaskParams, MaskStats, build_mask
-from .paths import get_web_dir
+from .paths import get_data_root, get_web_dir, is_frozen
 from .subject_protect import SubjectProtector, U2NETP_FILENAME
-from .updater import check_for_updates
+from .updater import (
+    check_for_updates,
+    download_update_artifact,
+    launch_windows_self_update,
+    select_update_asset,
+)
 
 
 WEB_DIR = get_web_dir()
@@ -392,6 +398,16 @@ def create_app() -> FastAPI:
 
     app.state.lifecycle = lifecycle
     app.state.has_active_jobs = has_active_jobs
+    app.state.request_shutdown = None
+
+    update_state = {
+        "state": "idle",  # idle | downloading | applying | error
+        "downloaded_bytes": 0,
+        "total_bytes": 0,
+        "target_version": "",
+        "error": None,
+    }
+    update_lock = threading.Lock()
 
     def get_detector(detector_id: str) -> BaseDetector:
         if detector_id not in detectors_cache:
@@ -481,6 +497,68 @@ def create_app() -> FastAPI:
     def api_update_check():
         """Non-blocking GitHub Releases update check for the Studio banner."""
         return check_for_updates()
+
+    @app.get("/api/update/status")
+    def api_update_status():
+        with update_lock:
+            return dict(update_state)
+
+    @app.post("/api/update/install")
+    def api_update_install():
+        """Download and silently apply an in-place Windows update, then relaunch Gırgır."""
+        if not (is_frozen() and sys.platform == "win32"):
+            raise HTTPException(
+                status_code=400,
+                detail="In-app self-update is only available in the installed Windows app.",
+            )
+
+        with update_lock:
+            if update_state["state"] in ("downloading", "verifying", "applying"):
+                return {"status": update_state["state"]}
+            update_state["state"] = "downloading"
+            update_state["downloaded_bytes"] = 0
+            update_state["total_bytes"] = 0
+            update_state["target_version"] = ""
+            update_state["error"] = None
+
+        def _trigger_shutdown() -> None:
+            fn = getattr(app.state, "request_shutdown", None)
+            if callable(fn):
+                fn()
+            else:
+                os._exit(0)
+
+        def _update_worker() -> None:
+            try:
+                info = check_for_updates()
+                if not info.get("update_available"):
+                    raise RuntimeError("No newer update is currently available.")
+                kind, dl_url = select_update_asset(info)
+                ver = str(info.get("latest_version") or "latest")
+                with update_lock:
+                    update_state["target_version"] = ver
+
+                updates_dir = get_data_root() / "updates"
+                filename = f"Girgir-Setup-{ver}.exe" if kind == "installer" else f"Girgir-v{ver}-Portable.zip"
+                dest = updates_dir / filename
+
+                def _cb(done: int, total: int) -> None:
+                    with update_lock:
+                        update_state["downloaded_bytes"] = done
+                        update_state["total_bytes"] = total
+
+                download_update_artifact(dl_url, dest, kind, progress_cb=_cb)
+                with update_lock:
+                    update_state["state"] = "applying"
+                launch_windows_self_update(dest, kind)
+                threading.Timer(0.7, _trigger_shutdown).start()
+            except Exception as exc:
+                with update_lock:
+                    update_state["state"] = "error"
+                    update_state["error"] = str(exc)
+
+        threading.Thread(target=_update_worker, daemon=True).start()
+        return {"status": "started"}
 
     @app.get("/api/thanks")
     def api_thanks():

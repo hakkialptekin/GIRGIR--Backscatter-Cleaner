@@ -356,7 +356,12 @@ def _apply_win32_window_polish(window, icon_path: Optional[Path]) -> None:
         pass
 
 
-def _launch_native_window(url: str, *, debug: bool = False) -> bool:
+def _launch_native_window(
+    url: str,
+    *,
+    debug: bool = False,
+    window_ref: Optional[list] = None,
+) -> bool:
     """Open Gırgır inside a native pywebview (WebView2) desktop window.
 
     Returns True if the native window ran and closed cleanly, or False if
@@ -385,6 +390,8 @@ def _launch_native_window(url: str, *, debug: bool = False) -> bool:
             background_color="#191919",
             text_select=True,
         )
+        if window_ref is not None:
+            window_ref.append(window)
 
         try:
             window.events.shown += lambda: _apply_win32_window_polish(window, icon_path)
@@ -443,6 +450,18 @@ def main() -> int:
         log_config=None,  # Safe under PyInstaller console=False
     )
     server = uvicorn.Server(config)
+    native_window_ref: list = []
+
+    def _request_shutdown() -> None:
+        _log_launcher("Shutdown requested by app (self-update)")
+        if native_window_ref:
+            try:
+                native_window_ref[0].destroy()
+            except Exception as exc:
+                _log_launcher(f"Could not destroy native window cleanly: {exc}")
+        server.should_exit = True
+
+    app.state.request_shutdown = _request_shutdown
     server_error: list[BaseException] = []
 
     def _run_server() -> None:
@@ -497,7 +516,11 @@ def main() -> int:
     _log_launcher(f"Server ready at {url} (pid={os.getpid()})")
 
     if use_native:
-        ran_native = _launch_native_window(url, debug=debug_mode)
+        ran_native = _launch_native_window(
+            url,
+            debug=debug_mode,
+            window_ref=native_window_ref,
+        )
         if ran_native:
             _log_launcher("Shutting down server (reason=native_window_closed)")
             server.should_exit = True

@@ -57,6 +57,11 @@
       update_title: "Yeni sürüm mevcut (v{version})",
       update_desc: "Güncel sürüm hazır. İndirdiğiniz yapay zeka modelleri korunur, tekrar indirmeniz gerekmez.",
       update_btn: "Güncellemeyi İndir",
+      update_install_btn: "Şimdi Güncelle",
+      update_manual_link: "Sürüm notları / Elle indir",
+      update_starting: "Güncelleme başlatılıyor…",
+      update_applying: "Güncelleme uygulanıyor, Gırgır yeniden başlatılacak…",
+      update_err_failed: "Güncelleme indirilemedi",
 
       lama_title: "LaMa Yapay Zeka modeli indirilmedi",
       lama_desc_html: "Büyük lekeler ve dokulu arka planların pürüzsüz onarımı için <code>lama_fp32.onnx</code> (~208 MB) modelini bir kez indirin.",
@@ -377,6 +382,11 @@
       update_title: "Update available (v{version})",
       update_desc: "A newer release is ready. Your downloaded AI models are preserved automatically.",
       update_btn: "Download Update",
+      update_install_btn: "Update Now",
+      update_manual_link: "Release notes / Manual download",
+      update_starting: "Starting update…",
+      update_applying: "Applying update, Gırgır will restart…",
+      update_err_failed: "Update failed",
 
       lama_title: "LaMa AI model not downloaded",
       lama_desc_html: "Download <code>lama_fp32.onnx</code> (~208 MB) once for seamless large bokeh &amp; texture healing.",

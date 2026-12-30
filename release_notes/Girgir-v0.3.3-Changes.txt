@@ -1,0 +1,11 @@
+Girgir v0.3.3 - 2026-12-30
+===========================
+
+Added:
+- In-App Silent In-Place Self-Updater (Windows): Added a 1-click "Update Now / Simdi Guncelle" button inside the update banner (updater.py, server.py, launcher.py, web/index.html, web/app.js, web/i18n.js). Downloads trusted GitHub HTTPS release assets inside Girgir with a live progress bar, validates file size and MZ/ZIP integrity, silently installs in-place over the existing install (/VERYSILENT /DIR=...) or overlays portable ZIP builds via a detached UTF-8 PowerShell helper, cleans up temporary files, and automatically relaunches Girgir while preserving downloaded AI models and settings.
+
+Changed:
+- Installer & Release Formatting: Added RestartApplications=no in packaging/GirgirInstaller.iss to avoid Windows Restart Manager relaunch races during silent updates, and updated .github/workflows/release.yml to automatically set release title "Girgir v<ver>" and include the bilingual Windows download header in every GitHub Release body.
+
+Tests:
+- Added 2 self-updater unit/API tests in tests/test_pipeline.py (26 tests total).

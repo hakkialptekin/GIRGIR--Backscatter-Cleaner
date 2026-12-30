@@ -61,6 +61,7 @@
     contribName: localStorage.getItem("girgir_contrib_name") || "",
     detectedOwner: "",
     downloadPoll: null,
+    updatePoll: null,
     healPoll: null,
     lastCoveragePct: 0,
     lastHealSec: null,
@@ -201,7 +202,14 @@
     }
   });
 
-  // ---------- Auto-Update Check ----------
+  // ---------- Auto-Update Check & In-App Self-Update ----------
+  function stopUpdatePolling() {
+    if (state.updatePoll) {
+      clearInterval(state.updatePoll);
+      state.updatePoll = null;
+    }
+  }
+
   function renderUpdateBanner() {
     const info = state.updateInfo;
     const banner = $("update-banner");
@@ -211,8 +219,78 @@
     }
     banner.classList.remove("hidden");
     $("update-title").textContent = t("update_title", { version: info.latest_version });
-    $("btn-download-update").href = info.download_url || info.release_url;
+
+    const installBtn = $("btn-install-update");
+    const dlLink = $("btn-download-update");
+    if (info.can_self_update) {
+      installBtn.classList.remove("hidden");
+      dlLink.classList.remove("btn-primary");
+      dlLink.classList.add("btn-ghost");
+      dlLink.textContent = t("update_manual_link");
+      dlLink.href = info.release_url || info.download_url;
+    } else {
+      installBtn.classList.add("hidden");
+      dlLink.classList.remove("btn-ghost");
+      dlLink.classList.add("btn-primary");
+      dlLink.textContent = t("update_btn");
+      dlLink.href = info.download_url || info.release_url;
+    }
   }
+
+  $("btn-install-update").addEventListener("click", async () => {
+    const installBtn = $("btn-install-update");
+    const wrap = $("update-progress");
+    const fill = $("update-fill");
+    const label = $("update-progress-label");
+
+    installBtn.disabled = true;
+    wrap.classList.remove("hidden");
+    fill.style.width = "0%";
+    label.textContent = t("update_starting");
+
+    try {
+      const startRes = await fetch("/api/update/install", { method: "POST" });
+      if (!startRes.ok) {
+        const err = await startRes.json().catch(() => ({ detail: startRes.statusText }));
+        throw new Error(err.detail || t("update_err_failed"));
+      }
+    } catch (err) {
+      label.textContent = formatErr(err.message);
+      installBtn.disabled = false;
+      return;
+    }
+
+    stopUpdatePolling();
+    let applyingShown = false;
+    state.updatePoll = setInterval(async () => {
+      try {
+        const res = await fetch("/api/update/status");
+        if (!res.ok) return;
+        const st = await res.json();
+        if (st.state === "downloading") {
+          const pct = st.total_bytes > 0 ? Math.min(100, (100 * st.downloaded_bytes) / st.total_bytes) : 0;
+          fill.style.width = `${pct.toFixed(1)}%`;
+          label.textContent =
+            st.total_bytes > 0
+              ? `${(st.downloaded_bytes / 1e6).toFixed(1)} / ${(st.total_bytes / 1e6).toFixed(1)} MB (${pct.toFixed(0)}%)`
+              : t("dl_connecting");
+        } else if (st.state === "applying") {
+          applyingShown = true;
+          fill.style.width = "100%";
+          label.textContent = t("update_applying");
+          stopUpdatePolling();
+        } else if (st.state === "error") {
+          stopUpdatePolling();
+          label.textContent = formatErr(st.error || t("update_err_failed"));
+          installBtn.disabled = false;
+        }
+      } catch {
+        if (applyingShown) {
+          label.textContent = t("update_applying");
+        }
+      }
+    }, 400);
+  });
 
   async function checkForUpdates() {
     try {
