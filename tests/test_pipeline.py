@@ -1530,7 +1530,7 @@ def test_native_open_save_local_and_startup_file_api(tmp_path: Path):
 
 
 def test_native_bridge_dialog_filters_and_return_normalization():
-    from webview.platforms.winforms import parse_file_type
+    from webview.util import parse_file_type
 
     from backscatter_cleaner import launcher
 
