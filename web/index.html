@@ -16,7 +16,7 @@
         <h1 data-i18n="brand_title">Gırgır</h1>
         <span class="brand-sub" data-i18n="brand_badge">Sualtı Stüdyosu</span>
       </div>
-      <label class="btn btn-subtle btn-compact file-btn">
+      <label id="btn-open-photo-top" class="btn btn-subtle btn-compact file-btn">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z"/></svg>
         <span data-i18n="btn_open_photo">Fotoğraf Aç</span>
         <input id="file-input" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
@@ -39,6 +39,10 @@
       <button id="btn-open-feedback" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_feedback_tip">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6l-3.5 3V3.5Z"/></svg>
         <span data-i18n="btn_feedback">Geri Bildirim</span>
+      </button>
+      <button id="btn-open-help" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_help_tip">
+        <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.7c0 1.2-1.8 1.5-1.8 2.6"/><path d="M8 11.7h.01"/></svg>
+        <span data-i18n="btn_help">Yardım</span>
       </button>
       <button id="btn-open-about" class="btn btn-ghost btn-compact" type="button" data-i18n-title="btn_about_tip">
         <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v3.6M8 4.8h.01"/></svg>
@@ -79,6 +83,17 @@
             </button>
           </div>
 
+          <div id="post-clean-tools" class="seg-group" role="group" aria-label="Post-Clean Retouching">
+            <button id="tool-touchup" class="seg-btn" disabled data-i18n-title="tool_touchup_tip">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+              <span data-i18n="tool_touchup">Düzelt</span>
+            </button>
+            <button id="tool-restore" class="seg-btn" disabled data-i18n-title="tool_restore_tip">
+              <svg class="ico ico-amber" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 2.5V6h3.5"/></svg>
+              <span data-i18n="tool_restore">Orijinal</span>
+            </button>
+          </div>
+
           <div class="brush-control" data-i18n-title="brush_tip">
             <label for="brush-size-input" data-i18n="brush_label">Fırça</label>
             <input id="brush-size" class="lr-range" type="range" min="4" max="300" value="48" data-default="48" />
@@ -97,6 +112,7 @@
 
           <div class="seg-group">
             <button id="btn-undo" class="seg-btn" data-i18n="btn_undo" data-i18n-title="btn_undo_tip" disabled>Geri Al</button>
+            <button id="btn-redo" class="seg-btn" data-i18n="btn_redo" data-i18n-title="btn_redo_tip" disabled>Yinele</button>
             <button id="btn-clear-strokes" class="seg-btn" data-i18n="btn_clear_brush" data-i18n-title="btn_clear_brush_tip">Boyamaları Sıfırla</button>
           </div>
         </div>
@@ -121,7 +137,7 @@
           </svg>
           <h2 data-i18n="drop_title">Sualtı fotoğrafını buraya bırakın</h2>
           <p data-i18n-html="drop_desc_html"><strong>16-bit TIFF</strong>, PNG, JPEG, WebP, AVIF, BMP ve JPEG 2000 desteklenir &mdash; ICC renk profili ve EXIF korunur.</p>
-          <label class="btn btn-primary file-btn">
+          <label id="btn-open-photo-drop" class="btn btn-primary file-btn">
             <span data-i18n="drop_btn">Fotoğraf Seç</span>
             <input id="file-input-center" type="file" accept=".tif,.tiff,.png,.jpg,.jpeg,.jpe,.jfif,.webp,.avif,.bmp,.jp2,.j2k" hidden />
           </label>
@@ -201,7 +217,7 @@
             <button id="btn-clear-samples" class="link-btn hidden" type="button" data-i18n="btn_clear_all">Tümünü Temizle</button>
           </div>
           <p id="eyedropper-empty" class="eye-hint" data-i18n-html="eye_empty_html">
-            <b>Partikül Seç (I)</b> aracını seçip bir backscatter noktasına tıklayın; fotoğraftaki tüm benzer noktalar otomatik işaretlenir.
+            <b>Partikül Seç (I)</b> aracını seçip bir backscatter noktasına tıklayın. <b>Shift + Tık</b> ile hariç tutulacak (balık benekleri, kum, kabarcık) noktalar ekleyin.
           </p>
           <div id="sample-chips" class="sample-chips hidden"></div>
 
@@ -767,6 +783,187 @@
     </div>
   </div>
 
+  <!-- Help & User Guide Modal -->
+  <div id="help-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
+    <div class="modal-card modal-help">
+      <div class="modal-head">
+        <div class="brand">
+          <img src="/static/favicon.png?v=2" alt="" class="about-icon" onerror="this.style.display='none'" />
+          <div>
+            <h3 id="help-title" data-i18n="help_title">Yardım ve Kullanım Rehberi</h3>
+            <div class="creator-sub" data-i18n="help_subtitle">Araçlar, iş akışı ipuçları ve kısayollar</div>
+          </div>
+        </div>
+        <button id="btn-close-help" class="link-btn" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+
+      <div class="seg-group about-tabs" role="tablist">
+        <button id="tab-help-tools" class="seg-btn active" type="button" role="tab" data-i18n="help_tab_tools">Araçlar</button>
+        <button id="tab-help-tips" class="seg-btn" type="button" role="tab" data-i18n="help_tab_tips">İş Akışı ve İpuçları</button>
+        <button id="tab-help-shortcuts" class="seg-btn" type="button" role="tab" data-i18n="help_tab_shortcuts">Kısayollar</button>
+      </div>
+
+      <div id="help-panel-tools" class="about-panel">
+        <div class="help-tool-list">
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12M8 2 6 4M8 2l2 2M8 14l-2-2M8 14l2-2M2 8l2-2M2 8l2 2M14 8l-2-2M14 8l-2 2"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_pan_title">Kaydır (Pan)</strong>
+                <span class="help-kbd">H / Space</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_pan_desc">Görüntüyü yakınlaştırılmış görünümde serbestçe sürükleyip gezinin.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5a2.1 2.1 0 0 1 3 3l-1.4 1.4-3-3 1.4-1.4Z"/><path d="m9.1 3.9 3 3-5.8 5.8-3.3.8.8-3.3 5.3-6.3Z"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_eye_title">Partikül Seç (Damlalık)</strong>
+                <span class="help-kbd">I</span>
+              </div>
+              <div class="help-tool-desc" data-i18n-html="help_tool_eye_desc_html">Bir backscatter noktasına tıklayarak benzer tüm lekeleri otomatik seçer. <b>Shift + Tık</b> ile balık benekleri, kum veya kabarcıkları hariç tutun; <b>Alt + Tık</b> ile tepeye yapışmadan tam pikseli seçin.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_autoprotect_title">Özneyi Koru (Yapay Zeka)</strong>
+                <span class="help-kbd">S</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_autoprotect_desc">Yerleşik U²-Net modeliyle dalgıç veya deniz canlıları üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.2-2.1 5.6-5 6.5-2.9-.9-5-3.3-5-6.5V4l5-2.2Z"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_protect_title">Koruma Fırçası</strong>
+                <span class="help-kbd">P</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_protect_desc">Yeşil boyayla balık gözü, ince mercan uçları, kabarcık veya batık detaylarını temizleme dışında bırakır.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-red" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_add_title">Ekleme Fırçası</strong>
+                <span class="help-kbd">A</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_add_desc">Otomatik tespitin gözden kaçırdığı partikül veya lekeleri kırmızı maskeye elle ekler.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6.5 13.5 7-7a1.4 1.4 0 0 0 0-2L11.5 2.5a1.4 1.4 0 0 0-2 0l-7 7a1.4 1.4 0 0 0 0 2l2 2h9"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_erase_title">Silgi</strong>
+                <span class="help-kbd">E</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_erase_desc">Koru (yeşil), Ekle (kırmızı) ve otomatik Özneyi Koru maskelerinden elle boyanan alanları siler.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.2"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_touchup_title">Düzelt (Spot Touch-Up)</strong>
+                <span class="help-kbd">T</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_touchup_desc">Temizleme sonrası Sonrası / Karşılaştır görünümünde kalan tekil lekeleri bırakır bırakmaz anında onarır.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-amber" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a5 5 0 1 0 1.4-3.5L3 6"/><path d="M3 2.5V6h3.5"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_restore_title">Orijinal (Geri Boyama)</strong>
+                <span class="help-kbd">R</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_restore_desc">Temizleme sonrası aşırı yumuşayan mercan, balık gözü veya doku üzerine orijinal pikselleri geri boyar.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="help-panel-tips" class="about-panel hidden">
+        <div class="privacy-box">
+          <strong data-i18n="help_wf_title">Hızlı 4 Adımlı İş Akışı</strong>
+          <ol class="help-ol">
+            <li data-i18n-html="help_wf_1_html"><b>Fotoğrafı açın:</b> Sürükleyip bırakın, <b>Fotoğraf Aç</b> düğmesine basın veya Windows'ta <b>Birlikte Aç &rarr; Gırgır</b> kullanın.</li>
+            <li data-i18n-html="help_wf_2_html"><b>Maskeyi hazırlayın:</b> Otomatik tespitte <b>Hassasiyet</b> ayarını kullanın veya <b>Partikül Seç (I)</b> ile benzer lekeleri yakalayın.</li>
+            <li data-i18n-html="help_wf_3_html"><b>Özneyi koruyun ve temizleyin:</b> <b>Özneyi Koru (S)</b> ya da <b>Koru (P)</b> ile hassas alanları işaretleyip <b>Temizle</b> düğmesine basın.</li>
+            <li data-i18n-html="help_wf_4_html"><b>İnce rötuş ve kayıt:</b> <b>Düzelt (T)</b> ve <b>Orijinal (R)</b> ile son dokunuşları yapın, ardından <b>Kaydet</b> ile dışa aktarın.</li>
+          </ol>
+        </div>
+
+        <div class="ai-why-box">
+          <strong data-i18n="help_tips_title">Sualtı Fotoğrafçıları İçin İpuçları</strong>
+          <ul>
+            <li data-i18n-html="help_tip_1_html"><b>Yoğun resif, batık ve kum:</b> Damlalıkla bir leke seçip <b>Shift + Tık</b> ile yanlış eşleşen balık benekleri veya kum tanelerini hariç tutun. Gelişmiş Filtrelerdeki <b>Yuvarlaklık</b> ve <b>Parlak Alan Koruması</b> değerleri yanlış seçimleri azaltır.</li>
+            <li data-i18n-html="help_tip_2_html"><b>Yumuşak bokeh haleleri:</b> Büyük lekelerin çevresinde soluk halka kalıyorsa <b>Hale Payı</b> değerini 1–2 px artırın. Herhangi bir sürgüyü sıfırlamak için üzerine <b>çift tıklayın</b>.</li>
+            <li data-i18n-html="help_tip_3_html"><b>Temizleme motoru seçimi:</b> Günlük kullanım için <b>Hibrit</b> önerilir. Hızlı deneme için <b>Telea</b>, dokulu zorlu alanlar için <b>Tam LaMa</b> seçin; Windows'ta uyumlu GPU varsa DirectML otomatik devreye girer.</li>
+            <li data-i18n-html="help_tip_4_html"><b>Doğal su dokusu:</b> Düz mavi suda onarılan noktaların “yama” gibi görünmemesi için <b>ISO Gren Eşleştirme</b> ayarını %60–80 aralığında tutun.</li>
+            <li data-i18n-html="help_tip_5_html"><b>Baştan başlamayın:</b> Sonucun %98'i iyiyse Geri Dön yerine doğrudan Sonrası görünümünde <b>Düzelt (T)</b> ve <b>Orijinal (R)</b> fırçalarını kullanın (<b>Ctrl+Z / Ctrl+Y</b> ile geri/yinele).</li>
+            <li data-i18n-html="help_tip_6_html"><b>16-bit TIFF ve Lightroom:</b> Masaüstü uygulamasında büyük TIFF'ler doğrudan diskten açılır ve <b>Kaydet</b> orijinal fotoğrafın yanını varsayılan seçer; ICC profili ve 16-bit derinlik korunur.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div id="help-panel-shortcuts" class="about-panel hidden">
+        <div class="help-kbd-grid">
+          <div class="help-kbd-row"><span class="help-kbd">S</span><span data-i18n="help_sc_s">Özneyi Koru (AI)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">I</span><span data-i18n="help_sc_i">Partikül Seç (Damlalık)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_shift_click">Shift + Tık</span><span data-i18n="help_sc_shift_i">Hariç Tutma Damlalığı</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_alt_click">Alt + Tık</span><span data-i18n="help_sc_alt_i">Tam piksel örnekle</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">P</span><span data-i18n="help_sc_p">Koruma Fırçası (yeşil)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">A</span><span data-i18n="help_sc_a">Ekleme Fırçası (kırmızı)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">E</span><span data-i18n="help_sc_e">Silgi</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">T</span><span data-i18n="help_sc_t">Düzelt (Spot Touch-Up)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">R</span><span data-i18n="help_sc_r">Orijinal (Geri Boyama)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">M</span><span data-i18n="help_sc_m">Maske / Karşılaştır geçişi</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_space_h">Boşluk / H</span><span data-i18n="help_sc_pan">Görüntüyü kaydır</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_hold_bs">\ (basılı)</span><span data-i18n="help_sc_peek">Orijinale göz at</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">[ / ]</span><span data-i18n="help_sc_size">Fırça boyutu − / +</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">Ctrl + Z</span><span data-i18n="help_sc_undo">Geri Al</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">Ctrl + Y / Shift+Z</span><span data-i18n="help_sc_redo">Yinele</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">0 / 1</span><span data-i18n="help_sc_zoom">Ekrana sığdır / %100</span></div>
+          <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_dblclick">Çift Tık (Sürgü)</span><span data-i18n="help_sc_reset">Sürgüyü varsayılana sıfırla</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">?</span><span data-i18n="help_sc_help">Bu yardım penceresini aç</span></div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-help-ok" class="btn btn-primary" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+    </div>
+  </div>
+
   <!-- About & Thanks Modal -->
   <div id="about-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
     <div class="modal-card">
@@ -776,7 +973,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.3.3</span>
+              <span id="about-version-pill" class="version-pill">v0.4.0</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -813,7 +1010,11 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.3.3</span>
+            <span id="about-version" class="about-meta-val">v0.4.0</span>
+          </div>
+          <div class="about-meta-item about-meta-span">
+            <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>
+            <span id="about-accel" class="about-meta-val">CPU</span>
           </div>
         </div>
 

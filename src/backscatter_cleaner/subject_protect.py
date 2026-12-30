@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from .ort_utils import create_cpu_ort_session, create_ort_session
 from .paths import get_bundled_models_dir, get_models_dir
 
 
@@ -22,7 +23,7 @@ _MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 _SUBJECT_ENGINE_LOCK = threading.Lock()
-_SUBJECT_ENGINE_CACHE: dict[Path, object] = {}
+_SUBJECT_ENGINE_CACHE: dict[Path, tuple[object, str, threading.Lock]] = {}
 
 
 def resolve_subject_model_path(model_path: Optional[Path | str] = None) -> Path:
@@ -98,9 +99,7 @@ class SubjectProtector:
     def available(self) -> bool:
         return is_subject_model_available(self.model_path)
 
-    def _get_session(self):
-        import onnxruntime as ort
-
+    def _get_session_entry(self) -> tuple[object, str, threading.Lock, Path]:
         path = resolve_subject_model_path(self.model_path)
         if not is_subject_model_available(path):
             raise FileNotFoundError(
@@ -110,29 +109,34 @@ class SubjectProtector:
         key = path.resolve()
         with _SUBJECT_ENGINE_LOCK:
             if key not in _SUBJECT_ENGINE_CACHE:
-                sess_opts = ort.SessionOptions()
-                sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-                sess_opts.enable_mem_pattern = True
-                sess_opts.enable_cpu_mem_arena = True
-                n_cpu = os.cpu_count() or 4
-                sess_opts.inter_op_num_threads = 1
-                sess_opts.intra_op_num_threads = max(1, min(6, n_cpu // 2)) if n_cpu > 4 else n_cpu
-                sess = ort.InferenceSession(
-                    str(path),
-                    sess_options=sess_opts,
-                    providers=["CPUExecutionProvider"],
+                sess, provider, _ = create_ort_session(
+                    path,
+                    cpu_threads_cap=6,
+                    prefer_gpu=True,
                 )
-                _SUBJECT_ENGINE_CACHE[key] = sess
-            return _SUBJECT_ENGINE_CACHE[key]
+                _SUBJECT_ENGINE_CACHE[key] = (sess, provider, threading.Lock())
+            sess, provider, run_lock = _SUBJECT_ENGINE_CACHE[key]
+            return sess, provider, run_lock, key
 
     def predict_prob(self, rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarray:
         """Predict per-pixel foreground subject probability in [0, 1]."""
         h, w = rgb_f32.shape[:2]
-        sess = self._get_session()
-        in_name = sess.get_inputs()[0].name
-        out_name = sess.get_outputs()[0].name
+        sess, provider, run_lock, key = self._get_session_entry()
         inp = _preprocess_u2netp(rgb_f32, wb_stretch=wb_stretch)
-        pred = sess.run([out_name], {in_name: inp})[0][0, 0]
+        with run_lock:
+            in_name = sess.get_inputs()[0].name
+            out_name = sess.get_outputs()[0].name
+            try:
+                pred = sess.run([out_name], {in_name: inp})[0][0, 0]
+            except Exception:
+                if provider == "CPUExecutionProvider":
+                    raise
+                cpu_sess = create_cpu_ort_session(key, cpu_threads_cap=6)
+                with _SUBJECT_ENGINE_LOCK:
+                    _SUBJECT_ENGINE_CACHE[key] = (cpu_sess, "CPUExecutionProvider", run_lock)
+                in_name = cpu_sess.get_inputs()[0].name
+                out_name = cpu_sess.get_outputs()[0].name
+                pred = cpu_sess.run([out_name], {in_name: inp})[0][0, 0]
         prob_small = np.clip(pred.astype(np.float32), 0.0, 1.0)
         # Empty-water guard: u2netp outputs sigmoid probs in [0,1]; only rescale
         # upward when a genuine salient subject peak (> 0.35) is present.

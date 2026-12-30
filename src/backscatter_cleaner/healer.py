@@ -12,6 +12,7 @@ from typing import Callable, Optional
 import cv2
 import numpy as np
 
+from .ort_utils import create_cpu_ort_session, create_ort_session
 from .paths import get_models_dir
 
 
@@ -302,8 +303,6 @@ class LaMaOnnxEngine:
     TILE = 512
 
     def __init__(self, model_path: Path | str = DEFAULT_LAMA_PATH):
-        import onnxruntime as ort
-
         self.model_path = Path(model_path)
         if not is_lama_available(self.model_path):
             raise FileNotFoundError(
@@ -311,33 +310,12 @@ class LaMaOnnxEngine:
                 "Run download_lama_model() or CLI 'download-model' first."
             )
 
-        avail = ort.get_available_providers()
-        providers = [
-            p
-            for p in (
-                "CUDAExecutionProvider",
-                "DmlExecutionProvider",
-                "OpenVINOExecutionProvider",
-                "CoreMLExecutionProvider",
-                "CPUExecutionProvider",
-            )
-            if p in avail
-        ]
-        effective_providers = providers or ["CPUExecutionProvider"]
-        sess_opts = ort.SessionOptions()
-        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess_opts.enable_mem_pattern = True
-        sess_opts.enable_cpu_mem_arena = True
-        if effective_providers[0] == "CPUExecutionProvider":
-            n_cpu = os.cpu_count() or 4
-            sess_opts.inter_op_num_threads = 1
-            sess_opts.intra_op_num_threads = max(1, min(8, n_cpu // 2)) if n_cpu > 4 else n_cpu
-        self.session = ort.InferenceSession(
-            str(self.model_path),
-            sess_options=sess_opts,
-            providers=effective_providers,
+        self._run_lock = threading.Lock()
+        self.session, self.provider, self.device_name = create_ort_session(
+            self.model_path,
+            cpu_threads_cap=8,
+            prefer_gpu=True,
         )
-        self.provider = self.session.get_providers()[0]
 
         inputs = self.session.get_inputs()
         self.image_input_name = inputs[0].name
@@ -351,6 +329,11 @@ class LaMaOnnxEngine:
         # Auto-detected on first real inference (avoids a wasted 15s dummy pass on CPU!)
         self._output_scale: Optional[float] = None
 
+    def _fallback_to_cpu(self) -> None:
+        self.session = create_cpu_ort_session(self.model_path, cpu_threads_cap=8)
+        self.provider = "CPUExecutionProvider"
+        self.device_name = "CPU"
+
     def inpaint_512(self, rgb_f32_512: np.ndarray, mask_bool_512: np.ndarray) -> np.ndarray:
         """Run LaMa on an exact 512x512 RGB float32 [0,1] image and boolean mask."""
         img_nchw = np.ascontiguousarray(
@@ -359,10 +342,20 @@ class LaMaOnnxEngine:
         mask_nchw = np.ascontiguousarray(
             mask_bool_512.astype(np.float32)[None, None, :, :], dtype=np.float32
         )
-        out = self.session.run(
-            [self.output_name],
-            {self.image_input_name: img_nchw, self.mask_input_name: mask_nchw},
-        )[0][0]
+        with self._run_lock:
+            try:
+                out = self.session.run(
+                    [self.output_name],
+                    {self.image_input_name: img_nchw, self.mask_input_name: mask_nchw},
+                )[0][0]
+            except Exception:
+                if self.provider == "CPUExecutionProvider":
+                    raise
+                self._fallback_to_cpu()
+                out = self.session.run(
+                    [self.output_name],
+                    {self.image_input_name: img_nchw, self.mask_input_name: mask_nchw},
+                )[0][0]
         if self._output_scale is None:
             self._output_scale = 255.0 if float(np.max(out)) > 2.0 else 1.0
         if self._output_scale > 1.5:

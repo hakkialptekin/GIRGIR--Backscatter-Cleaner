@@ -2,6 +2,24 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- **Post-Clean Restore Original (`R`) & Instant Spot Touch-Up (`T`):** Edit the cleaned result directly on the **After** or **Compare** views without reverting the whole photo. **Restore (`R`)** paints feathered original pixels back onto over-healed coral/subject details with a live 60 FPS preview; **Touch-Up (`T`)** runs incremental stroke-to-heal (`POST /api/session/{sid}/touchup-stroke`) on just the brushed speck/area on pointer release. Includes bounded tight-bbox post-clean Undo/Redo stacks (`POST /api/session/{sid}/post-undo`, `POST /api/session/{sid}/post-redo`).
+- **Negative Eyedropper (`Shift + Click` with `I`):** Wired backend `negative_samples` exclusion into the Studio UI and API (`SampleRequest.negative`, amber exclusion chips/pins, Shift-mode amber loupe), enhanced distance comparison with local background luminance proximity, and suppressed each negative sample's clicked connected component so fish spots, sand grains, and bubbles are cleanly excluded.
+- **Native Desktop Open / Save-As Dialogs, Direct Disk Loading & Open-With (`pywebview`):** Added `NativeDesktopBridge` (`launcher.py`) with WinForms STA-safe native dialogs, valid filter tuples, and optional native viewport drag-and-drop. Added `POST /api/open-local` (direct-from-disk TIFF streaming in `io_utils.py` to cut peak RAM in half), `POST /api/session/{sid}/save-local` (defaults next to the source photo as `<stem>_cleaned.<ext>`), `POST /api/session/{sid}/save-mask-local`, `GET /api/startup-file` for CLI / drag-onto-icon `sys.argv[1]` launches, `%*` forwarding in `Baslat.bat`, and per-user **Open With → Gırgır** registry entries in `packaging/GirgirInstaller.iss`.
+- **Windows GPU Acceleration (`onnxruntime-directml`):** Added `src/backscatter_cleaner/ort_utils.py` with DXGI hardware adapter detection (skipping software/WARP adapters like Microsoft Basic Render Driver on CI runners), required DirectML `SessionOptions` (`enable_mem_pattern = False`, `ORT_SEQUENTIAL`), automatic GPU→CPU init and runtime fallback across `healer.py`, `subject_protect.py`, and `detector.py`, platform-conditional dependencies in `requirements.txt` and `pyproject.toml`, and acceleration status readout in the About modal.
+- **Redo (`Ctrl + Y` / `Ctrl + Shift + Z`):** Added full Undo/Redo buttons and keyboard shortcuts across both Mask editing (25-step brush history) and Post-Clean retouching (30-step tight-patch history).
+- **In-App Help & User Guide (`?`):** Added a **Yardım / Help** button in the top bar opening a bilingual (TR/EN), darkroom-styled modal with 3 tabs (**Tools**, **Workflow & Tips**, and **Shortcuts**).
+
+### Changed
+- **Documentation & Housekeeping:** Updated `README.md` (TR & EN) to reflect the 1-click **Update Now / Şimdi Güncelle** self-updater, native desktop dialogs/window, DirectML GPU acceleration, post-clean brushes, negative eyedropper, and Redo shortcuts; standardized export filename suffix to `_cleaned`.
+
+### Tests
+- Added 5 unit/API tests in `tests/test_pipeline.py` covering DirectML options & CPU fallback, negative eyedropper exclusion & API lifecycle, post-clean restore/touch-up/undo/redo, native open/save-local/startup-file endpoints, and `NativeDesktopBridge` filter validation (31 tests total).
+
+---
+
 ## [0.3.3] - 2026-12-30
 
 ### Added

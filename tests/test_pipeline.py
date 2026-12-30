@@ -1241,3 +1241,327 @@ def test_update_install_endpoints_unfrozen_guard():
 
     r_install = client.post("/api/update/install")
     assert r_install.status_code == 400
+
+
+def test_ort_utils_directml_options_and_cpu_fallback(monkeypatch):
+    import sys
+    import types
+
+    from backscatter_cleaner import ort_utils
+
+    # Case 1: DmlExecutionProvider present + hardware DXGI GPU -> disables mem_pattern & uses ORT_SEQUENTIAL
+    created_calls: list[dict] = []
+
+    class FakeSessionOptions:
+        def __init__(self):
+            self.graph_optimization_level = None
+            self.enable_mem_pattern = True
+            self.enable_cpu_mem_arena = True
+            self.execution_mode = "PARALLEL"
+            self.inter_op_num_threads = 0
+            self.intra_op_num_threads = 0
+
+    class FakeSession:
+        def __init__(self, model_path, sess_options=None, providers=None):
+            created_calls.append({"path": model_path, "opts": sess_options, "providers": providers})
+            self._prov = [providers[0][0] if isinstance(providers[0], tuple) else providers[0]]
+
+        def get_providers(self):
+            return self._prov
+
+    fake_ort = types.ModuleType("onnxruntime")
+    fake_ort.SessionOptions = FakeSessionOptions
+    fake_ort.GraphOptimizationLevel = types.SimpleNamespace(ORT_ENABLE_ALL="ALL")
+    fake_ort.ExecutionMode = types.SimpleNamespace(ORT_SEQUENTIAL="SEQ")
+    fake_ort.get_available_providers = lambda: ["DmlExecutionProvider", "CPUExecutionProvider"]
+    fake_ort.InferenceSession = FakeSession
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
+    monkeypatch.delenv("GIRGIR_FORCE_CPU", raising=False)
+    monkeypatch.delenv("BACKSCATTER_FORCE_CPU", raising=False)
+    monkeypatch.setattr(ort_utils, "_find_windows_dml_device", lambda: (0, "Test GPU"))
+
+    _, prov, dev = ort_utils.create_ort_session("dummy.onnx")
+    assert prov == "DmlExecutionProvider"
+    assert dev == "Test GPU"
+    assert created_calls[-1]["opts"].enable_mem_pattern is False
+    assert created_calls[-1]["opts"].execution_mode == "SEQ"
+    assert created_calls[-1]["providers"][0] == ("DmlExecutionProvider", {"device_id": 0})
+
+    # Case 2: No hardware DXGI adapter (e.g. CI VM with Microsoft Basic Render Driver) -> skips DirectML
+    monkeypatch.setattr(ort_utils, "_find_windows_dml_device", lambda: None)
+    info = ort_utils.get_ort_acceleration_info()
+    assert info["provider"] == "CPUExecutionProvider"
+    assert info["gpu_active"] is False
+
+    # Case 3: GPU InferenceSession init raises -> falls back cleanly to CPUExecutionProvider
+    monkeypatch.setattr(ort_utils, "_find_windows_dml_device", lambda: (0, "Broken GPU"))
+
+    class FailingGpuSession:
+        def __init__(self, model_path, sess_options=None, providers=None):
+            first = providers[0][0] if isinstance(providers[0], tuple) else providers[0]
+            if first == "DmlExecutionProvider":
+                raise RuntimeError("DirectML init failed")
+            self._prov = ["CPUExecutionProvider"]
+
+        def get_providers(self):
+            return self._prov
+
+    fake_ort.InferenceSession = FailingGpuSession
+    _, prov_fb, dev_fb = ort_utils.create_ort_session("dummy.onnx")
+    assert prov_fb == "CPUExecutionProvider"
+    assert dev_fb == "CPU"
+
+
+def test_negative_eyedropper_api_and_exclusion():
+    _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
+    h, w = dirty.shape[:2]
+    # Add a distinct warm bright false-positive dot on the right side
+    cv2.circle(dirty, (400, 180), 6, (0.92, 0.85, 0.55), -1)
+
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("reef_neg.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Sample a positive backscatter spot near (220, 95)
+    r_pos = client.post(f"/api/session/{sid}/sample", json={"nx": 220 / (w - 1), "ny": 95 / (h - 1)})
+    assert r_pos.status_code == 200
+    assert len(r_pos.json()["samples"]) == 1
+    assert r_pos.json()["negative_samples"] == []
+
+    # High tolerance grabs the warm dot too unless excluded
+    r_mask_before = client.post(
+        f"/api/session/{sid}/mask",
+        json={"use_eyedropper": True, "eyedropper_tolerance": 0.85, "halo_px": 2},
+    )
+    assert r_mask_before.status_code == 200
+    spots_before = int(r_mask_before.headers["x-spot-count"])
+
+    # Shift+Click negative sample on the unwanted dot at (400, 180)
+    r_neg = client.post(
+        f"/api/session/{sid}/sample",
+        json={"nx": 400 / (w - 1), "ny": 180 / (h - 1), "negative": True, "snap_radius_px": 0},
+    )
+    assert r_neg.status_code == 200
+    neg_data = r_neg.json()
+    assert neg_data["sample"]["negative"] is True
+    assert len(neg_data["samples"]) == 1
+    assert len(neg_data["negative_samples"]) == 1
+    neg_id = neg_data["sample"]["id"]
+
+    # Mask after negative exclusion must drop the excluded pixel completely
+    r_mask_after = client.post(
+        f"/api/session/{sid}/mask",
+        json={"use_eyedropper": True, "eyedropper_tolerance": 0.85, "halo_px": 2},
+    )
+    assert r_mask_after.status_code == 200
+    with Image.open(io.BytesIO(r_mask_after.content)) as im:
+        alpha = np.asarray(im.convert("RGBA"))[:, :, 3]
+        assert int(alpha[180, 400]) == 0
+    assert int(r_mask_after.headers["x-spot-count"]) <= spots_before
+
+    # Deleting negative sample by id removes only it
+    r_del = client.delete(f"/api/session/{sid}/samples/{neg_id}")
+    assert r_del.status_code == 200
+    assert len(r_del.json()["samples"]) == 1
+    assert r_del.json()["negative_samples"] == []
+
+    # Re-add negative then clear all
+    client.post(
+        f"/api/session/{sid}/sample",
+        json={"nx": 400 / (w - 1), "ny": 180 / (h - 1), "negative": True},
+    )
+    r_clr = client.post(f"/api/session/{sid}/samples/clear")
+    assert r_clr.status_code == 200
+    assert r_clr.json()["samples"] == []
+    assert r_clr.json()["negative_samples"] == []
+
+
+def test_post_clean_restore_touchup_and_undo_redo_api():
+    _, dirty, _ = _make_synthetic_underwater_scene(384, 480)
+    h, w = dirty.shape[:2]
+    img8 = np.round(dirty * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("retouch.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Heal initially using fast Telea
+    r_heal = client.post(
+        f"/api/session/{sid}/heal",
+        json={"sensitivity": 0.55, "halo_px": 3, "method": "telea"},
+    )
+    assert r_heal.status_code == 200
+    assert r_heal.json()["can_undo"] is False
+    assert r_heal.json()["can_redo"] is False
+
+    # Export cleaned PNG helper to inspect exact pixel values
+    def _export_rgb() -> np.ndarray:
+        r = client.get(f"/api/session/{sid}/export?fmt=png")
+        assert r.status_code == 200
+        with Image.open(io.BytesIO(r.content)) as im:
+            return np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
+
+    healed_initial = _export_rgb()
+    orig_rgb = img8.astype(np.float32) / 255.0
+
+    # Confirm spot at (220, 95) was noticeably changed by initial heal
+    diff_healed = float(np.mean(np.abs(healed_initial[90:101, 215:226] - orig_rgb[90:101, 215:226])))
+    assert diff_healed > 0.05
+
+    # Restore original pixels right over (220, 95)
+    r_rest = client.post(
+        f"/api/session/{sid}/restore-stroke",
+        json={"points": [[220 / (w - 1), 95 / (h - 1)]], "radius_norm": 0.035},
+    )
+    assert r_rest.status_code == 200
+    assert r_rest.json()["can_undo"] is True
+    assert r_rest.json()["can_redo"] is False
+
+    after_restore = _export_rgb()
+    diff_restored = float(np.mean(np.abs(after_restore[92:99, 217:224] - orig_rgb[92:99, 217:224])))
+    assert diff_restored < 0.02
+
+    # Instant Touch-Up heals that restored speck back in place
+    r_touch = client.post(
+        f"/api/session/{sid}/touchup-stroke",
+        json={
+            "points": [[220 / (w - 1), 95 / (h - 1)]],
+            "radius_norm": 0.03,
+            "method": "telea",
+            "grain_match": 0.5,
+        },
+    )
+    assert r_touch.status_code == 200
+    assert r_touch.json()["can_undo"] is True
+    assert r_touch.json()["telea_patches"] >= 1
+    after_touchup = _export_rgb()
+    diff_touched = float(np.mean(np.abs(after_touchup[92:99, 217:224] - orig_rgb[92:99, 217:224])))
+    assert diff_touched > 0.05
+
+    # Post-Undo reverts touch-up back to restored original pixels
+    r_undo = client.post(f"/api/session/{sid}/post-undo")
+    assert r_undo.status_code == 200
+    assert r_undo.json()["changed"] is True
+    assert r_undo.json()["can_redo"] is True
+    after_undo = _export_rgb()
+    assert float(np.mean(np.abs(after_undo[92:99, 217:224] - after_restore[92:99, 217:224]))) < 0.005
+
+    # Post-Redo re-applies touch-up
+    r_redo = client.post(f"/api/session/{sid}/post-redo")
+    assert r_redo.status_code == 200
+    assert r_redo.json()["changed"] is True
+    assert r_redo.json()["can_redo"] is False
+    after_redo = _export_rgb()
+    assert float(np.mean(np.abs(after_redo[92:99, 217:224] - after_touchup[92:99, 217:224]))) < 0.005
+
+    # Revert clears post-clean stacks cleanly
+    assert client.post(f"/api/session/{sid}/revert").status_code == 200
+    r_undo_after_rev = client.post(f"/api/session/{sid}/post-undo")
+    assert r_undo_after_rev.status_code == 200
+    assert r_undo_after_rev.json()["changed"] is False
+
+
+def test_native_open_save_local_and_startup_file_api(tmp_path: Path):
+    from backscatter_cleaner.launcher import _extract_startup_image_arg
+
+    _, dirty, _ = _make_synthetic_underwater_scene(256, 320)
+    fake_icc = b"TEST_ICC_PROFILE_LOCAL_16BIT"
+    in_tif = tmp_path / "dive_src.tif"
+    save_image(ImageData(rgb=dirty, bit_depth=16, source_format="TIFF", icc_profile=fake_icc), in_tif, preserve_exiftool=False)
+
+    # CLI Open-With arg extractor skips flags and non-image paths
+    assert _extract_startup_image_arg(["Girgir.exe", "--debug", str(tmp_path / "missing.tif"), str(in_tif)]) == in_tif.resolve()
+    assert _extract_startup_image_arg(["Girgir.exe", "--debug"]) is None
+
+    client = TestClient(create_app(initial_file=in_tif))
+
+    # One-shot startup file endpoint
+    r_start1 = client.get("/api/startup-file")
+    assert r_start1.status_code == 200
+    assert Path(r_start1.json()["path"]) == in_tif.resolve()
+    assert client.get("/api/startup-file").json()["path"] == ""
+
+    # Status exposes acceleration & native flag fields
+    r_st = client.get("/api/status")
+    assert r_st.status_code == 200
+    assert "ort_provider" in r_st.json()
+    assert "gpu_active" in r_st.json()
+    assert "native_desktop" in r_st.json()
+
+    # Open 16-bit TIFF directly from disk
+    r_open = client.post("/api/open-local", json={"path": str(in_tif), "detector": "classical"})
+    assert r_open.status_code == 200
+    open_data = r_open.json()
+    sid = open_data["session_id"]
+    assert open_data["bit_depth"] == 16
+    assert Path(open_data["source_path"]) == in_tif
+    assert Path(open_data["source_dir"]) == tmp_path
+
+    # Heal & save directly to disk preserving 16-bit depth and ICC
+    r_heal = client.post(f"/api/session/{sid}/heal", json={"sensitivity": 0.55, "method": "telea"})
+    assert r_heal.status_code == 200
+
+    out_tif = tmp_path / "dive_src_cleaned.tif"
+    r_save = client.post(f"/api/session/{sid}/save-local", json={"path": str(out_tif), "fmt": "original"})
+    assert r_save.status_code == 200
+    assert out_tif.exists()
+    reloaded = load_image(out_tif)
+    assert reloaded.bit_depth == 16
+    assert reloaded.icc_profile == fake_icc
+
+    # Save binary mask PNG directly to disk
+    out_mask = tmp_path / "dive_src_mask.png"
+    r_mask_save = client.post(f"/api/session/{sid}/save-mask-local", json={"path": str(out_mask), "sensitivity": 0.55})
+    assert r_mask_save.status_code == 200
+    assert out_mask.exists()
+
+
+def test_native_bridge_dialog_filters_and_return_normalization():
+    from webview.platforms.winforms import parse_file_type
+
+    from backscatter_cleaner import launcher
+
+    # Every file filter string MUST satisfy pywebview WinForms parse_file_type regex
+    for f in launcher._OPEN_FILE_TYPES:
+        parse_file_type(f)
+    for f in launcher._SAVE_MASK_FILE_TYPES:
+        parse_file_type(f)
+    for filters in launcher._SAVE_FILE_TYPES_BY_FMT.values():
+        for f in filters:
+            parse_file_type(f)
+
+    assert launcher._normalize_dialog_result(None) is None
+    assert launcher._normalize_dialog_result(()) is None
+    assert launcher._normalize_dialog_result(("C:\\a.tif",)) == "C:\\a.tif"
+    assert launcher._normalize_dialog_result("C:\\b.png") == "C:\\b.png"
+
+    class FakeWin:
+        def __init__(self, ret):
+            self.ret = ret
+            self.calls = []
+
+        def create_file_dialog(self, **kwargs):
+            self.calls.append(kwargs)
+            return self.ret
+
+    bridge = launcher.NativeDesktopBridge()
+    fw = FakeWin((r"C:\Photos\DSC01234.tif",))
+    bridge.bind_window(fw)
+    assert bridge.is_native() is True
+    assert bridge.pick_open_photo() == r"C:\Photos\DSC01234.tif"
+    assert bridge.pick_save_photo(default_filename="DSC01234_cleaned.tif", fmt="tiff16") == r"C:\Photos\DSC01234.tif"
+    assert len(fw.calls) == 2
+

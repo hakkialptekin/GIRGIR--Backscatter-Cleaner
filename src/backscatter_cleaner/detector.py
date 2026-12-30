@@ -400,7 +400,7 @@ class OnnxBackscatterDetector(BaseDetector):
         multi_scale: bool = True,
         apply_sigmoid: bool = True,
     ):
-        import onnxruntime as ort
+        from .ort_utils import create_ort_session
 
         self.model_path = Path(model_path)
         if not self.model_path.exists():
@@ -412,19 +412,11 @@ class OnnxBackscatterDetector(BaseDetector):
         self.multi_scale = multi_scale
         self.apply_sigmoid = apply_sigmoid
 
-        avail = ort.get_available_providers()
-        providers = [
-            p
-            for p in (
-                "CUDAExecutionProvider",
-                "DmlExecutionProvider",
-                "OpenVINOExecutionProvider",
-                "CoreMLExecutionProvider",
-                "CPUExecutionProvider",
-            )
-            if p in avail
-        ]
-        self.session = ort.InferenceSession(str(self.model_path), providers=providers or ["CPUExecutionProvider"])
+        self.session, self.provider, self.device_name = create_ort_session(
+            self.model_path,
+            cpu_threads_cap=8,
+            prefer_gpu=True,
+        )
         self.input_name = self.session.get_inputs()[0].name
         self.output_name = self.session.get_outputs()[0].name
 
@@ -456,7 +448,17 @@ class OnnxBackscatterDetector(BaseDetector):
             for x in xs:
                 tile = padded[y : y + ts, x : x + ts, :]
                 inp = np.ascontiguousarray(np.transpose(tile, (2, 0, 1))[None, ...], dtype=np.float32)
-                out = self.session.run([self.output_name], {self.input_name: inp})[0][0, 0]
+                try:
+                    out = self.session.run([self.output_name], {self.input_name: inp})[0][0, 0]
+                except Exception:
+                    if self.provider == "CPUExecutionProvider":
+                        raise
+                    from .ort_utils import create_cpu_ort_session
+
+                    self.session = create_cpu_ort_session(self.model_path, cpu_threads_cap=8)
+                    self.provider = "CPUExecutionProvider"
+                    self.device_name = "CPU"
+                    out = self.session.run([self.output_name], {self.input_name: inp})[0][0, 0]
                 if self.apply_sigmoid and (out.min() < 0.0 or out.max() > 1.0):
                     out = 1.0 / (1.0 + np.exp(-np.clip(out, -30.0, 30.0)))
                 acc[y : y + ts, x : x + ts] += out.astype(np.float32) * win

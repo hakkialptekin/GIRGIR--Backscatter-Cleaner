@@ -1,0 +1,16 @@
+Girgir v0.4.0 - 2026-12-30
+===========================
+
+Added:
+- Post-Clean Restore Original (R) & Instant Spot Touch-Up (T): Refine the cleaned result directly on After / Compare without reverting the whole photo. Restore paints original pixels back onto over-healed details with a live preview; Touch-Up heals individual leftover specks immediately on release. Both support Undo/Redo (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z).
+- Negative Eyedropper (Shift + Click with I): Exclude false positives like fish spots, sand grains, or bubbles directly in the UI with amber exclusion chips, pins, and loupe indicator.
+- Native Open / Save-As Dialogs, Direct Disk Loading & Open With: Uses pywebview native file dialogs, streams large 16-bit TIFFs straight from disk (faster, lower RAM), defaults Save As next to the original photo (<name>_cleaned.<ext>), and supports drag-onto-icon / "Open With -> Girgir" (sys.argv[1]).
+- Windows GPU Acceleration (DirectML): Switched Windows x64 dependencies to onnxruntime-directml with hardware DXGI detection, DirectML-safe session options, automatic CPU fallback, and status readout in About.
+- Redo (Ctrl+Y / Ctrl+Shift+Z): Added Redo toolbar button and shortcuts for both mask brush strokes and post-clean retouching.
+- In-App Help & User Guide (?): Added a Help / Yardim button in the top bar opening a bilingual guide covering every tool, a 4-step workflow, underwater retouching tips, and all shortcuts.
+
+Changed:
+- Updated README.md (Turkish & English) to document the 1-click Update Now self-updater, native desktop dialogs, post-clean tools, negative eyedropper, DirectML GPU acceleration, and Redo shortcuts.
+
+Tests:
+- Added 5 new unit/API tests in tests/test_pipeline.py (31 tests total).

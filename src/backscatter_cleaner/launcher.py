@@ -19,13 +19,201 @@ import traceback
 import urllib.request
 import webbrowser
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Sequence
 
 import uvicorn
 
 from . import __version__
+from .io_utils import SUPPORTED_EXTS
+from .ort_utils import get_ort_acceleration_info
 from .paths import get_bundle_root, get_data_root, get_models_dir, get_web_dir, is_frozen
 from .server import create_app
+
+
+_OPEN_FILE_TYPES = (
+    "Images (*.tif;*.tiff;*.png;*.jpg;*.jpeg;*.jpe;*.jfif;*.webp;*.avif;*.bmp;*.jp2;*.j2k)",
+    "TIFF (*.tif;*.tiff)",
+    "PNG (*.png)",
+    "JPEG (*.jpg;*.jpeg;*.jpe;*.jfif)",
+    "All files (*.*)",
+)
+
+_SAVE_FILE_TYPES_BY_FMT: dict[str, tuple[str, ...]] = {
+    "tiff16": ("TIFF (*.tif;*.tiff)", "PNG (*.png)", "JPEG (*.jpg;*.jpeg)", "All files (*.*)"),
+    "png16": ("PNG (*.png)", "TIFF (*.tif;*.tiff)", "JPEG (*.jpg;*.jpeg)", "All files (*.*)"),
+    "png": ("PNG (*.png)", "TIFF (*.tif;*.tiff)", "JPEG (*.jpg;*.jpeg)", "All files (*.*)"),
+    "jpeg": ("JPEG (*.jpg;*.jpeg)", "PNG (*.png)", "TIFF (*.tif;*.tiff)", "All files (*.*)"),
+    "webp": ("WebP (*.webp)", "PNG (*.png)", "TIFF (*.tif;*.tiff)", "All files (*.*)"),
+    "avif": ("AVIF (*.avif)", "PNG (*.png)", "TIFF (*.tif;*.tiff)", "All files (*.*)"),
+    "original": (
+        "TIFF (*.tif;*.tiff)",
+        "PNG (*.png)",
+        "JPEG (*.jpg;*.jpeg)",
+        "WebP (*.webp)",
+        "AVIF (*.avif)",
+        "All files (*.*)",
+    ),
+}
+
+_SAVE_MASK_FILE_TYPES = ("PNG (*.png)", "All files (*.*)")
+
+
+def _extract_startup_image_arg(argv: Sequence[str]) -> Optional[Path]:
+    """Return the first existing supported image file path passed on the command line."""
+    for raw in argv[1:]:
+        arg = str(raw).strip()
+        if not arg or arg.startswith("-"):
+            continue
+        try:
+            p = Path(arg).expanduser()
+            if p.is_file() and p.suffix.lower() in SUPPORTED_EXTS:
+                return p.resolve()
+        except Exception:
+            continue
+    return None
+
+
+def _normalize_dialog_result(res) -> Optional[str]:
+    if res is None:
+        return None
+    if isinstance(res, str):
+        val = res.strip()
+        return val or None
+    if isinstance(res, (tuple, list)):
+        if not res:
+            return None
+        val = str(res[0]).strip()
+        return val or None
+    return None
+
+
+class NativeDesktopBridge:
+    """Python-JS bridge exposed at window.pywebview.api for native Open/Save dialogs."""
+
+    def __init__(self) -> None:
+        self._window = None
+        self._last_dir: str = ""
+
+    def bind_window(self, window) -> None:
+        self._window = window
+
+    def is_native(self) -> bool:
+        return True
+
+    def _resolve_directory(self, requested: str) -> str:
+        candidates: list[Path] = []
+        if requested:
+            candidates.append(Path(requested).expanduser())
+        if self._last_dir:
+            candidates.append(Path(self._last_dir))
+        candidates.append(Path.home() / "Pictures")
+        candidates.append(Path.home())
+        for p in candidates:
+            try:
+                if p.exists() and p.is_dir():
+                    return str(p)
+            except Exception:
+                continue
+        return str(Path.home())
+
+    def _invoke_dialog(
+        self,
+        kind: str,
+        *,
+        directory: str,
+        save_filename: str = "",
+        file_types: tuple[str, ...] = (),
+    ) -> Optional[str]:
+        window = self._window
+        if window is None:
+            return None
+
+        import webview
+
+        fd_enum = getattr(webview, "FileDialog", None)
+        if kind == "save":
+            dialog_type = fd_enum.SAVE if fd_enum is not None else webview.SAVE_DIALOG
+        else:
+            dialog_type = fd_enum.OPEN if fd_enum is not None else webview.OPEN_DIALOG
+
+        init_dir = self._resolve_directory(directory)
+
+        def _call():
+            return window.create_file_dialog(
+                dialog_type=dialog_type,
+                directory=init_dir,
+                allow_multiple=False,
+                save_filename=save_filename,
+                file_types=file_types,
+            )
+
+        res = None
+        if sys.platform == "win32":
+            native = getattr(window, "native", None)
+            if native is not None and getattr(native, "InvokeRequired", False):
+                from System import Func, Type
+
+                res = native.Invoke(Func[Type](_call))
+            else:
+                res = _call()
+        else:
+            res = _call()
+
+        chosen = _normalize_dialog_result(res)
+        if chosen:
+            try:
+                self._last_dir = str(Path(chosen).parent)
+            except Exception:
+                pass
+        return chosen
+
+    def pick_open_photo(self, initial_dir: str = "") -> Optional[str]:
+        """Open a native file picker and return the selected local photo path, or None."""
+        return self._invoke_dialog(
+            "open",
+            directory=initial_dir,
+            file_types=_OPEN_FILE_TYPES,
+        )
+
+    def pick_save_photo(
+        self,
+        default_dir: str = "",
+        default_filename: str = "",
+        fmt: str = "original",
+    ) -> Optional[str]:
+        """Open a native Save As dialog defaulting next to the source photo."""
+        key = (fmt or "original").lower()
+        if key not in _SAVE_FILE_TYPES_BY_FMT:
+            key = "original"
+        ext = Path(default_filename).suffix.lower() if default_filename else ""
+        if key == "original":
+            if ext in (".jpg", ".jpeg", ".jpe", ".jfif"):
+                key = "jpeg"
+            elif ext == ".png":
+                key = "png"
+            elif ext == ".webp":
+                key = "webp"
+            elif ext == ".avif":
+                key = "avif"
+        return self._invoke_dialog(
+            "save",
+            directory=default_dir,
+            save_filename=default_filename,
+            file_types=_SAVE_FILE_TYPES_BY_FMT[key],
+        )
+
+    def pick_save_mask(
+        self,
+        default_dir: str = "",
+        default_filename: str = "",
+    ) -> Optional[str]:
+        """Open a native Save As dialog for exporting the binary mask PNG."""
+        return self._invoke_dialog(
+            "save",
+            directory=default_dir,
+            save_filename=default_filename or "mask.png",
+            file_types=_SAVE_MASK_FILE_TYPES,
+        )
 
 
 def _log_launcher(msg: str) -> None:
@@ -356,11 +544,41 @@ def _apply_win32_window_polish(window, icon_path: Optional[Path]) -> None:
         pass
 
 
+def _bind_native_viewport_dnd(window) -> None:
+    """Attach pywebview native drag-and-drop on #viewport so dropped TIFFs load from disk."""
+    try:
+        from webview.dom import DOMEventHandler
+
+        viewport_el = window.dom.get_element("#viewport")
+        if viewport_el is None:
+            return
+
+        def _on_drop(e) -> None:
+            try:
+                files = (e or {}).get("dataTransfer", {}).get("files", [])
+                for f in files:
+                    full_path = f.get("pywebviewFullPath") if isinstance(f, dict) else None
+                    if not full_path:
+                        continue
+                    if Path(full_path).suffix.lower() not in SUPPORTED_EXTS:
+                        continue
+                    window.evaluate_js(f"window.__girgirOpenLocalPath && window.__girgirOpenLocalPath({json.dumps(str(full_path))});")
+                    break
+            except Exception as exc:
+                _log_launcher(f"Native DnD drop handler error: {exc}")
+
+        viewport_el.events.drop += DOMEventHandler(_on_drop, prevent_default=True, stop_propagation=True)
+        window.evaluate_js("window.__girgirNativeDnd = true;")
+    except Exception as exc:
+        _log_launcher(f"Native DnD hook skipped: {exc}")
+
+
 def _launch_native_window(
     url: str,
     *,
     debug: bool = False,
     window_ref: Optional[list] = None,
+    js_api=None,
 ) -> bool:
     """Open Gırgır inside a native pywebview (WebView2) desktop window.
 
@@ -380,21 +598,30 @@ def _launch_native_window(
         storage_dir = get_data_root() / "webview_profile"
         storage_dir.mkdir(parents=True, exist_ok=True)
         icon_path = _resolve_window_icon()
+        bridge = js_api if js_api is not None else NativeDesktopBridge()
 
         window = webview.create_window(
             title="Gırgır — Sualtı Backscatter Temizleyici",
             url=url,
+            js_api=bridge,
             width=1420,
             height=900,
             min_size=(960, 620),
             background_color="#191919",
             text_select=True,
         )
+        if hasattr(bridge, "bind_window"):
+            bridge.bind_window(window)
         if window_ref is not None:
             window_ref.append(window)
 
         try:
             window.events.shown += lambda: _apply_win32_window_polish(window, icon_path)
+        except Exception:
+            pass
+        try:
+            if hasattr(window.events, "loaded"):
+                window.events.loaded += lambda: _bind_native_viewport_dnd(window)
         except Exception:
             pass
 
@@ -419,6 +646,9 @@ def main() -> int:
     force_edge_app = "--edge-app" in sys.argv
     debug_mode = "--debug" in sys.argv
     use_native = (not is_smoke) and (not force_browser_tab) and (not force_edge_app)
+    initial_file = None if is_smoke else _extract_startup_image_arg(sys.argv)
+    if initial_file is not None:
+        _log_launcher(f"Startup image argument detected: {initial_file}")
 
     if not is_smoke and not use_native:
         existing_url = _find_running_instance()
@@ -441,7 +671,7 @@ def main() -> int:
     models_dir = get_models_dir()
     models_dir.mkdir(parents=True, exist_ok=True)
 
-    app = create_app()
+    app = create_app(initial_file=initial_file)
     config = uvicorn.Config(
         app,
         host="127.0.0.1",
@@ -483,6 +713,15 @@ def main() -> int:
                 ok = _loopback_get(f"{url}/", timeout_s=3.0) == 200
             except Exception:
                 ok = False
+        if ok:
+            try:
+                import onnxruntime  # noqa: F401
+
+                accel = get_ort_acceleration_info()
+                _log_launcher(f"Smoke test ORT provider: {accel['provider']} ({accel['device_name']})")
+            except Exception as exc:
+                _log_launcher(f"Smoke test failed to probe onnxruntime: {exc}")
+                ok = False
         if ok and is_frozen() and sys.platform == "win32":
             try:
                 import webview  # noqa: F401
@@ -516,6 +755,7 @@ def main() -> int:
     _log_launcher(f"Server ready at {url} (pid={os.getpid()})")
 
     if use_native:
+        app.state.native_desktop = True
         ran_native = _launch_native_window(
             url,
             debug=debug_mode,
@@ -526,6 +766,7 @@ def main() -> int:
             server.should_exit = True
             server_thread.join(timeout=3.0)
             return 0
+        app.state.native_desktop = False
         _log_launcher("Continuing with browser fallback after native window failure")
 
     _write_instance_file(port, url)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "girgir"
-version = "0.3.3"
+version = "0.4.0"
 description = "Gırgır — DIY underwater photography backscatter cleaner (Classical + Eyedropper + plug-in ONNX detector + Hybrid LaMa AI healing)"
 authors = [{ name = "Hakkı Alp Tekin" }]
 requires-python = ">=3.11"
@@ -14,7 +14,8 @@ dependencies = [
     "scipy>=1.14.0",
     "Pillow>=11.3.0",
     "tifffile>=2024.9.20",
-    "onnxruntime>=1.22.0",
+    "onnxruntime-directml>=1.22.0; sys_platform == 'win32' and platform_machine == 'AMD64'",
+    "onnxruntime>=1.22.0; sys_platform != 'win32' or platform_machine != 'AMD64'",
     "fastapi>=0.115.0",
     "uvicorn>=0.32.0",
     "python-multipart>=0.0.12",

@@ -18,10 +18,20 @@
     // Offscreen brush canvases at preview resolution
     protectCanvas: document.createElement("canvas"),
     addCanvas: document.createElement("canvas"),
+    liveStrokeCanvas: document.createElement("canvas"),
+    liveStrokeCompCanvas: document.createElement("canvas"),
+    liveStrokePoints: [],
+    liveStrokeHasPixels: false,
     history: [],
+    redoHistory: [],
 
-    // Eyedropper samples [{id, nx, ny, peak_rgb, est_area_px, ...}]
+    // Eyedropper samples [{id, nx, ny, peak_rgb, est_area_px, negative, ...}]
     samples: [],
+    negativeSamples: [],
+
+    // Local disk path metadata (native pywebview desktop mode)
+    sourcePath: "",
+    sourceDir: "",
 
     // View mode: 'mask' | 'split' | 'after' | 'before'
     viewMode: "mask",
@@ -35,8 +45,9 @@
     draggingSplit: false,
 
     // Interaction
-    tool: "pan", // pan | eyedropper | protect | add | erase
+    tool: "pan", // pan | eyedropper | protect | add | erase | touchup | restore
     spaceHeld: false,
+    shiftHeld: false,
     isPanning: false,
     isPainting: false,
     lastMouseX: 0,
@@ -47,12 +58,20 @@
     brushRadius: 48,
     maskOpacity: 0.70,
 
+    // Post-clean retouching undo/redo
+    canPostUndo: false,
+    canPostRedo: false,
+    postEditBusy: false,
+
     // Network & jobs
     maskTimer: null,
     maskAbort: null,
     lamaAvailable: false,
     subjectProtectAvailable: false,
     autoProtectBusy: false,
+    gpuActive: false,
+    gpuDevice: "",
+    ortProvider: "CPUExecutionProvider",
     donateUploadConfigured: false,
     feedbackRemoteConfigured: false,
     feedbackFormUrl: "",
@@ -191,6 +210,7 @@
 
   window.addEventListener("bsc:langchange", () => {
     renderSampleChips();
+    renderAccelStatus();
     updateCoverageWarning(state.lastCoveragePct);
     renderUpdateBanner();
     refreshStatus();
@@ -303,6 +323,55 @@
     }
   }
 
+  function isPostEditContext() {
+    return !!(state.cleanedImg && (state.viewMode === "after" || state.viewMode === "split"));
+  }
+
+  function syncUndoRedoButtons() {
+    if (isPostEditContext()) {
+      $("btn-undo").disabled = !state.canPostUndo || state.postEditBusy;
+      $("btn-redo").disabled = !state.canPostRedo || state.postEditBusy;
+    } else {
+      $("btn-undo").disabled = state.history.length === 0;
+      $("btn-redo").disabled = state.redoHistory.length === 0;
+    }
+  }
+
+  function syncPostCleanTools() {
+    const hasCleaned = !!state.cleanedImg;
+    $("tool-touchup").disabled = !hasCleaned;
+    $("tool-restore").disabled = !hasCleaned;
+    if (!hasCleaned && (state.tool === "touchup" || state.tool === "restore")) {
+      state.tool = "pan";
+      for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
+        $(`tool-${tName}`).classList.toggle("active", tName === "pan");
+      }
+      canvas.classList.remove("painting", "eyedropper");
+      brushCursor.classList.add("hidden");
+    }
+  }
+
+  function clearLiveStroke() {
+    state.liveStrokePoints = [];
+    state.liveStrokeHasPixels = false;
+    if (state.liveStrokeCanvas.width && state.liveStrokeCanvas.height) {
+      state.liveStrokeCanvas.getContext("2d").clearRect(0, 0, state.liveStrokeCanvas.width, state.liveStrokeCanvas.height);
+    }
+  }
+
+  function renderAccelStatus() {
+    const accelEl = $("about-accel");
+    if (accelEl) {
+      accelEl.textContent = state.gpuActive
+        ? t("accel_gpu", { device: state.gpuDevice || state.ortProvider })
+        : t("accel_cpu");
+    }
+    const lamaOpt = $("healer-select")?.querySelector('option[value="lama"]');
+    if (lamaOpt) {
+      lamaOpt.textContent = state.gpuActive ? t("opt_lama_gpu") : t("opt_lama");
+    }
+  }
+
   // ---------- View Mode Management ----------
   function setViewMode(mode) {
     if ((mode === "split" || mode === "after") && !state.cleanedImg) {
@@ -320,10 +389,21 @@
     $("view-after").disabled = !hasCleaned;
     $("view-before").disabled = !state.origImg;
 
+    if (mode === "mask" && (state.tool === "restore" || state.tool === "touchup")) {
+      state.tool = "pan";
+      for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
+        $(`tool-${tName}`).classList.toggle("active", tName === "pan");
+      }
+      canvas.classList.remove("painting", "eyedropper");
+      brushCursor.classList.add("hidden");
+    }
+
     splitHandle.classList.toggle("hidden", !(mode === "split" && hasCleaned && !state.holdBefore));
     if (mode === "split" && hasCleaned) {
       updateSplitHandlePos();
     }
+    syncPostCleanTools();
+    syncUndoRedoButtons();
     render();
   }
 
@@ -334,24 +414,26 @@
 
   // ---------- Eyedropper Sample UI ----------
   function renderSampleChips() {
-    const has = state.samples.length > 0;
-    $("eyedropper-empty").classList.toggle("hidden", has);
-    $("sample-chips").classList.toggle("hidden", !has);
-    $("eyedropper-controls").classList.toggle("hidden", !has);
-    $("btn-clear-samples").classList.toggle("hidden", !has);
+    const hasPos = state.samples.length > 0;
+    const hasNeg = state.negativeSamples.length > 0;
+    const hasAny = hasPos || hasNeg;
+    $("eyedropper-empty").classList.toggle("hidden", hasAny);
+    $("sample-chips").classList.toggle("hidden", !hasAny);
+    $("eyedropper-controls").classList.toggle("hidden", !hasPos);
+    $("btn-clear-samples").classList.toggle("hidden", !hasAny);
 
     const wrap = $("sample-chips");
     wrap.innerHTML = "";
-    state.samples.forEach((s, i) => {
+    const addChip = (s, labelText, isNeg) => {
       const chip = document.createElement("span");
-      chip.className = "sample-chip";
+      chip.className = isNeg ? "sample-chip sample-chip-neg" : "sample-chip";
       const [r, g, b] = s.peak_rgb.map((v) => Math.round(v * 255));
       const dot = document.createElement("span");
       dot.className = "sample-dot";
       dot.style.background = `rgb(${r},${g},${b})`;
 
       const txt = document.createElement("span");
-      txt.textContent = `#${i + 1} · ${s.est_area_px}px`;
+      txt.textContent = labelText;
 
       const rm = document.createElement("button");
       rm.className = "sample-remove";
@@ -361,12 +443,15 @@
 
       chip.append(dot, txt, rm);
       wrap.appendChild(chip);
-    });
+    };
 
-    $("btn-heal").textContent = has ? t("btn_heal_matched") : t("btn_heal");
+    state.samples.forEach((s, i) => addChip(s, `#${i + 1} · ${s.est_area_px}px`, false));
+    state.negativeSamples.forEach((s, i) => addChip(s, `−#${i + 1} · ${s.est_area_px}px`, true));
+
+    $("btn-heal").textContent = hasPos ? t("btn_heal_matched") : t("btn_heal");
   }
 
-  async function addEyedropperSample(nx, ny, exactNoSnap = false) {
+  async function addEyedropperSample(nx, ny, exactNoSnap = false, negative = false) {
     if (!state.sessionId) return;
     setStatus(t("status_sampling"));
     // Tight zoom-aware snap: ~4 screen pixels max, or 0 when Alt is held for exact pixel click
@@ -377,7 +462,7 @@
       const res = await fetch(`/api/session/${state.sessionId}/sample`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nx, ny, snap_radius_px: snapRadiusPrev }),
+        body: JSON.stringify({ nx, ny, snap_radius_px: snapRadiusPrev, negative: !!negative }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -385,17 +470,26 @@
       }
       const data = await res.json();
       state.samples = data.samples || [];
+      state.negativeSamples = data.negative_samples || [];
       renderSampleChips();
       setViewMode("mask");
       await requestMaskUpdate();
-      const s = data.sample;
-      setStatus(
-        t("status_sampled", {
-          n: state.samples.length,
-          area: s.est_area_px,
-          contrast: Math.round(s.delta_luma * 100),
-        })
-      );
+      if (negative) {
+        setStatus(
+          state.samples.length
+            ? t("status_neg_sampled", { n: state.negativeSamples.length })
+            : t("status_neg_only_hint")
+        );
+      } else {
+        const s = data.sample;
+        setStatus(
+          t("status_sampled", {
+            n: state.samples.length,
+            area: s.est_area_px,
+            contrast: Math.round(s.delta_luma * 100),
+          })
+        );
+      }
     } catch (err) {
       setStatus(formatErr(err.message));
     }
@@ -409,11 +503,13 @@
     if (!res.ok) return;
     const data = await res.json();
     state.samples = data.samples || [];
+    state.negativeSamples = data.negative_samples || [];
     renderSampleChips();
     await requestMaskUpdate();
+    const totalCount = state.samples.length + state.negativeSamples.length;
     setStatus(
-      state.samples.length
-        ? t("status_samples_updated", { n: state.samples.length })
+      totalCount
+        ? t("status_samples_updated", { n: totalCount })
         : t("status_samples_cleared")
     );
   }
@@ -424,6 +520,7 @@
     if (!state.sessionId) return;
     await fetch(`/api/session/${state.sessionId}/samples/clear`, { method: "POST" }).catch(() => {});
     state.samples = [];
+    state.negativeSamples = [];
     renderSampleChips();
     setViewMode("mask");
     await requestMaskUpdate();
@@ -439,6 +536,10 @@
       const data = await res.json();
       state.lamaAvailable = !!data.lama_available;
       state.subjectProtectAvailable = !!data.subject_protect_available;
+      state.gpuActive = !!data.gpu_active;
+      state.gpuDevice = data.gpu_device || "";
+      state.ortProvider = data.ort_provider || "CPUExecutionProvider";
+      renderAccelStatus();
       $("btn-auto-protect").disabled = !state.sessionId || !state.subjectProtectAvailable || state.autoProtectBusy;
       state.donateUploadConfigured = !!data.donate_upload_configured;
       state.feedbackRemoteConfigured = !!data.feedback_remote_configured;
@@ -503,7 +604,99 @@
     }
   });
 
-  // ---------- File Upload ----------
+  // ---------- File Upload & Native Local File Open ----------
+  function hasNativeBridge() {
+    return !!(window.pywebview && window.pywebview.api);
+  }
+
+  async function applyLoadedSession(data) {
+    state.sessionId = data.session_id;
+    state.filename = data.filename;
+    state.sourcePath = data.source_path || "";
+    state.sourceDir = data.source_dir || "";
+    state.detectedOwner = data.detected_owner || "";
+    state.imgW = data.width;
+    state.imgH = data.height;
+    state.prevW = data.preview_width;
+    state.prevH = data.preview_height;
+    state.cleanedImg = null;
+    state.maskImg = null;
+    state.history = [];
+    state.redoHistory = [];
+    state.canPostUndo = false;
+    state.canPostRedo = false;
+    state.postEditBusy = false;
+    state.samples = [];
+    state.negativeSamples = [];
+    renderSampleChips();
+
+    state.protectCanvas.width = state.prevW;
+    state.protectCanvas.height = state.prevH;
+    state.addCanvas.width = state.prevW;
+    state.addCanvas.height = state.prevH;
+    state.liveStrokeCanvas.width = state.prevW;
+    state.liveStrokeCanvas.height = state.prevH;
+    state.liveStrokeCompCanvas.width = state.prevW;
+    state.liveStrokeCompCanvas.height = state.prevH;
+    state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    clearLiveStroke();
+
+    state.origImg = await loadImg(data.original_url);
+
+    $("dropzone").classList.add("hidden");
+    stage.classList.remove("hidden");
+    $("btn-heal").disabled = false;
+    $("btn-auto-protect").disabled = !state.subjectProtectAvailable;
+    $("btn-revert").classList.add("hidden");
+    $("btn-export").disabled = true;
+    $("btn-export-mask").disabled = false;
+    $("btn-open-donate").disabled = false;
+    $("photo-meta").textContent = `${data.width}×${data.height} · ${data.bit_depth}-bit ${data.format}`;
+    state.lastHealSec = null;
+    $("stat-time").textContent = "—";
+
+    resizeCanvas();
+    fitToView();
+    syncPostCleanTools();
+    setViewMode("mask");
+    syncUndoRedoButtons();
+    await requestMaskUpdate();
+    setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
+  }
+
+  let _lastNativeDndTs = 0;
+
+  async function openLocalPath(filePath) {
+    if (!filePath) return;
+    _lastNativeDndTs = Date.now();
+    const baseName = String(filePath).split(/[\\/]/).pop() || filePath;
+    setBusy(true, t("busy_loading", { name: baseName }));
+    setStatus(t("status_uploading", { name: baseName }));
+    try {
+      const res = await fetch("/api/open-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: filePath, detector: $("detector-select").value }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_open_local"));
+      }
+      const data = await res.json();
+      await applyLoadedSession(data);
+    } catch (err) {
+      await showAppAlert(err.message);
+      setStatus(formatErr(err.message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  window.__girgirOpenLocalPath = (path) => {
+    openLocalPath(path);
+  };
+
   async function uploadFile(file) {
     if (!file) return;
     setBusy(true, t("busy_loading", { name: file.name }));
@@ -518,47 +711,7 @@
         throw new Error(err.detail || t("err_upload"));
       }
       const data = await res.json();
-
-      state.sessionId = data.session_id;
-      state.filename = data.filename;
-      state.detectedOwner = data.detected_owner || "";
-      state.imgW = data.width;
-      state.imgH = data.height;
-      state.prevW = data.preview_width;
-      state.prevH = data.preview_height;
-      state.cleanedImg = null;
-      state.maskImg = null;
-      state.history = [];
-      state.samples = [];
-      renderSampleChips();
-
-      state.protectCanvas.width = state.prevW;
-      state.protectCanvas.height = state.prevH;
-      state.addCanvas.width = state.prevW;
-      state.addCanvas.height = state.prevH;
-      state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
-      state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
-      $("btn-undo").disabled = true;
-
-      state.origImg = await loadImg(data.original_url);
-
-      $("dropzone").classList.add("hidden");
-      stage.classList.remove("hidden");
-      $("btn-heal").disabled = false;
-      $("btn-auto-protect").disabled = !state.subjectProtectAvailable;
-      $("btn-revert").classList.add("hidden");
-      $("btn-export").disabled = true;
-      $("btn-export-mask").disabled = false;
-      $("btn-open-donate").disabled = false;
-      $("photo-meta").textContent = `${data.width}×${data.height} · ${data.bit_depth}-bit ${data.format}`;
-      state.lastHealSec = null;
-      $("stat-time").textContent = "—";
-
-      resizeCanvas();
-      fitToView();
-      setViewMode("mask");
-      await requestMaskUpdate();
-      setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
+      await applyLoadedSession(data);
     } catch (err) {
       await showAppAlert(err.message);
       setStatus(formatErr(err.message));
@@ -566,6 +719,24 @@
       setBusy(false);
     }
   }
+
+  async function maybeNativeOpenDialog(e) {
+    if (!hasNativeBridge() || typeof window.pywebview.api.pick_open_photo !== "function") {
+      return;
+    }
+    e.preventDefault();
+    try {
+      const chosen = await window.pywebview.api.pick_open_photo(state.sourceDir || "");
+      if (chosen) {
+        await openLocalPath(chosen);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  $("btn-open-photo-top").addEventListener("click", maybeNativeOpenDialog);
+  $("btn-open-photo-drop").addEventListener("click", maybeNativeOpenDialog);
 
   function loadImg(url) {
     return new Promise((resolve, reject) => {
@@ -593,7 +764,18 @@
   viewport.addEventListener("drop", (e) => {
     e.preventDefault();
     viewport.classList.remove("dragover");
-    if (e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]);
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    if (window.__girgirNativeDnd) {
+      const dropTs = Date.now();
+      setTimeout(() => {
+        if (_lastNativeDndTs < dropTs - 50) {
+          uploadFile(file);
+        }
+      }, 150);
+      return;
+    }
+    uploadFile(file);
   });
 
   // ---------- Params & Live Mask Fetching ----------
@@ -748,12 +930,16 @@
           if (st.state === "done" && st.result) {
             const data = st.result;
             state.cleanedImg = await loadImg(data.cleaned_url);
+            state.canPostUndo = !!data.can_undo;
+            state.canPostRedo = !!data.can_redo;
+            clearLiveStroke();
             $("btn-export").disabled = false;
             $("btn-revert").classList.remove("hidden");
             $("stat-spots").textContent = data.spots_detected;
             $("stat-coverage").textContent = `${data.coverage_pct}%`;
             state.lastHealSec = data.heal_s;
             $("stat-time").textContent = `${data.heal_s}${t("unit_sec")}`;
+            syncPostCleanTools();
             setViewMode("split");
             setBusy(false);
             setStatus(
@@ -791,19 +977,71 @@
     if (!state.sessionId) return;
     await fetch(`/api/session/${state.sessionId}/revert`, { method: "POST" }).catch(() => {});
     state.cleanedImg = null;
+    state.canPostUndo = false;
+    state.canPostRedo = false;
+    clearLiveStroke();
     $("btn-export").disabled = true;
     $("btn-revert").classList.add("hidden");
     state.lastHealSec = null;
     $("stat-time").textContent = "—";
+    syncPostCleanTools();
     setViewMode("mask");
+    syncUndoRedoButtons();
     await requestMaskUpdate();
     setStatus(t("status_reverted"));
   });
 
-  // ---------- Export ----------
-  $("btn-export").addEventListener("click", () => {
+  // ---------- Export (Native Save As + Browser Fallback) ----------
+  function defaultSaveExtension(fmt) {
+    if (fmt === "tiff16") return ".tif";
+    if (fmt === "png16" || fmt === "png") return ".png";
+    if (fmt === "jpeg") return ".jpg";
+    const m = (state.filename || "").match(/\.[^.]+$/);
+    return m ? m[0].toLowerCase() : ".tif";
+  }
+
+  $("btn-export").addEventListener("click", async () => {
     if (!state.sessionId || !state.cleanedImg) return;
     const fmt = $("export-fmt").value;
+
+    if (hasNativeBridge() && typeof window.pywebview.api.pick_save_photo === "function") {
+      const stem = (state.filename || "photo").replace(/\.[^.]+$/, "") || "photo";
+      const suggestedName = `${stem}_cleaned${defaultSaveExtension(fmt)}`;
+      let targetPath = null;
+      try {
+        targetPath = await window.pywebview.api.pick_save_photo(
+          state.sourceDir || "",
+          suggestedName,
+          fmt
+        );
+      } catch (err) {
+        console.error(err);
+      }
+      if (!targetPath) return;
+
+      setStatus(t("status_exporting", { fmt }));
+      try {
+        const res = await fetch(`/api/session/${state.sessionId}/save-local`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: targetPath, fmt, quality: 95 }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(err.detail || t("err_save_local"));
+        }
+        const saved = await res.json();
+        setStatus(t("status_saved_local", { path: saved.path || targetPath }));
+        if (state.shareTrainingEnabled) {
+          openDonateModal({ precheckConsent: true });
+        }
+      } catch (err) {
+        await showAppAlert(err.message);
+        setStatus(formatErr(err.message));
+      }
+      return;
+    }
+
     const exportUrl = `/api/session/${state.sessionId}/export?fmt=${encodeURIComponent(fmt)}&quality=95`;
     const a = document.createElement("a");
     a.href = exportUrl;
@@ -813,8 +1051,6 @@
     a.remove();
     setStatus(t("status_exporting", { fmt }));
 
-    // If "Share anonymized edit for AI training" toggle is enabled, open the donation popup
-    // so the user can tag scene/quality and send or download the EXIF-scrubbed bundle (or close to skip).
     if (state.shareTrainingEnabled) {
       openDonateModal({ precheckConsent: true });
     }
@@ -932,6 +1168,37 @@
 
   $("btn-export-mask").addEventListener("click", async () => {
     if (!state.sessionId) return;
+    const stem = state.filename.replace(/\.[^.]+$/, "") || "photo";
+
+    if (hasNativeBridge() && typeof window.pywebview.api.pick_save_mask === "function") {
+      let targetPath = null;
+      try {
+        targetPath = await window.pywebview.api.pick_save_mask(state.sourceDir || "", `${stem}_mask.png`);
+      } catch (err) {
+        console.error(err);
+      }
+      if (!targetPath) return;
+
+      setStatus(t("status_exporting_mask"));
+      try {
+        const res = await fetch(`/api/session/${state.sessionId}/save-mask-local`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...collectMaskPayload(), path: targetPath }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: res.statusText }));
+          throw new Error(err.detail || t("err_save_local"));
+        }
+        const saved = await res.json();
+        setStatus(t("status_saved_local", { path: saved.path || targetPath }));
+      } catch (err) {
+        await showAppAlert(err.message);
+        setStatus(formatErr(err.message));
+      }
+      return;
+    }
+
     setStatus(t("status_exporting_mask"));
     const res = await fetch(`/api/session/${state.sessionId}/export-mask`, {
       method: "POST",
@@ -942,7 +1209,6 @@
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    const stem = state.filename.replace(/\.[^.]+$/, "") || "photo";
     a.href = url;
     a.download = `${stem}_mask.png`;
     document.body.appendChild(a);
@@ -1313,6 +1579,38 @@
 
   $("btn-ext-upload").addEventListener("click", submitExternalDonation);
 
+  // ---------- Help & User Guide Modal ----------
+  function setHelpTab(tab) {
+    const isTools = tab === "tools";
+    const isTips = tab === "tips";
+    const isShortcuts = tab === "shortcuts";
+    $("tab-help-tools").classList.toggle("active", isTools);
+    $("tab-help-tips").classList.toggle("active", isTips);
+    $("tab-help-shortcuts").classList.toggle("active", isShortcuts);
+    $("help-panel-tools").classList.toggle("hidden", !isTools);
+    $("help-panel-tips").classList.toggle("hidden", !isTips);
+    $("help-panel-shortcuts").classList.toggle("hidden", !isShortcuts);
+  }
+
+  function openHelpModal(initialTab = "tools") {
+    setHelpTab(initialTab);
+    $("help-modal").classList.remove("hidden");
+  }
+
+  function closeHelpModal() {
+    $("help-modal").classList.add("hidden");
+  }
+
+  $("tab-help-tools").addEventListener("click", () => setHelpTab("tools"));
+  $("tab-help-tips").addEventListener("click", () => setHelpTab("tips"));
+  $("tab-help-shortcuts").addEventListener("click", () => setHelpTab("shortcuts"));
+  $("btn-open-help").addEventListener("click", () => openHelpModal("tools"));
+  $("btn-close-help").addEventListener("click", closeHelpModal);
+  $("btn-help-ok").addEventListener("click", closeHelpModal);
+  $("help-modal").addEventListener("click", (e) => {
+    if (e.target === $("help-modal")) closeHelpModal();
+  });
+
   // ---------- About & Thanks Modal ----------
   async function loadThanksContributors() {
     const loading = $("thanks-loading");
@@ -1455,40 +1753,79 @@
   }
 
   function drawSamplePins() {
-    if (!state.samples.length) return;
+    if (!state.samples.length && !state.negativeSamples.length) return;
     ctx.save();
-    state.samples.forEach((s, idx) => {
-      const pt = imgToScreen(
-        s.nx * Math.max(1, state.prevW - 1),
-        s.ny * Math.max(1, state.prevH - 1)
-      );
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(8, 13, 20, 0.9)";
-      ctx.lineWidth = 4;
-      ctx.stroke();
+    const drawPinList = (list, isNeg) => {
+      list.forEach((s, idx) => {
+        const pt = imgToScreen(
+          s.nx * Math.max(1, state.prevW - 1),
+          s.ny * Math.max(1, state.prevH - 1)
+        );
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(8, 13, 20, 0.9)";
+        ctx.lineWidth = 4;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2;
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
+        ctx.strokeStyle = isNeg ? "#f59e0b" : "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
 
-      ctx.fillStyle = "#0ea5e9";
+        ctx.fillStyle = isNeg ? "#d97706" : "#0ea5e9";
+        ctx.beginPath();
+        ctx.arc(pt.x + 11, pt.y - 11, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 9.5px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(isNeg ? `−${idx + 1}` : String(idx + 1), pt.x + 11, pt.y - 10.5);
+      });
+    };
+    drawPinList(state.samples, false);
+    drawPinList(state.negativeSamples, true);
+    ctx.restore();
+  }
+
+  function drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH) {
+    if (!state.liveStrokeHasPixels || (effectiveMode !== "after" && effectiveMode !== "split")) return;
+    if (!state.cleanedImg || !state.origImg) return;
+
+    ctx.save();
+    if (effectiveMode === "split") {
+      const splitX = rect.width * state.splitPos;
       ctx.beginPath();
-      ctx.arc(pt.x + 11, pt.y - 11, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "bold 10px sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(String(idx + 1), pt.x + 11, pt.y - 10.5);
-    });
+      ctx.rect(splitX, 0, rect.width - splitX, rect.height);
+      ctx.clip();
+    }
+
+    if (state.tool === "restore") {
+      // Live 60fps preview of original pixels painted back onto the cleaned image
+      const comp = state.liveStrokeCompCanvas;
+      if (comp.width !== state.prevW || comp.height !== state.prevH) {
+        comp.width = state.prevW;
+        comp.height = state.prevH;
+      }
+      const cg = comp.getContext("2d");
+      cg.save();
+      cg.globalCompositeOperation = "source-over";
+      cg.clearRect(0, 0, comp.width, comp.height);
+      cg.drawImage(state.origImg, 0, 0, comp.width, comp.height);
+      cg.globalCompositeOperation = "destination-in";
+      cg.drawImage(state.liveStrokeCanvas, 0, 0, comp.width, comp.height);
+      cg.restore();
+      ctx.drawImage(comp, state.panX, state.panY, drawW, drawH);
+    } else if (state.tool === "touchup") {
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(state.liveStrokeCanvas, state.panX, state.panY, drawW, drawH);
+    }
     ctx.restore();
   }
 
@@ -1526,6 +1863,8 @@
     } else {
       ctx.drawImage(state.origImg, state.panX, state.panY, drawW, drawH);
     }
+
+    drawLivePostStrokeOverlay(effectiveMode, rect, drawW, drawH);
 
     if (effectiveMode === "mask") {
       if (state.maskImg && state.maskOpacity > 0.01) {
@@ -1649,13 +1988,26 @@
       }
 
       // Magnified 1-pixel target box in center of loupe
+      const accentHex = state.shiftHeld ? "#f59e0b" : "#4fb3ff";
       const box = Math.max(4, Math.min(10, loupeScale));
       ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
       ctx.lineWidth = 2.5;
       ctx.strokeRect(lx - box / 2, ly - box / 2, box, box);
-      ctx.strokeStyle = "#4fb3ff";
+      ctx.strokeStyle = accentHex;
       ctx.lineWidth = 1.25;
       ctx.strokeRect(lx - box / 2, ly - box / 2, box, box);
+
+      if (state.shiftHeld) {
+        ctx.fillStyle = "rgba(217, 119, 6, 0.92)";
+        ctx.beginPath();
+        ctx.arc(lx, ly + r - 12, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("−", lx, ly + r - 12.5);
+      }
 
       ctx.restore();
 
@@ -1668,7 +2020,7 @@
 
       ctx.beginPath();
       ctx.arc(lx, ly, r, 0, Math.PI * 2);
-      ctx.strokeStyle = "#4fb3ff";
+      ctx.strokeStyle = accentHex;
       ctx.lineWidth = 1.6;
       ctx.stroke();
     }
@@ -1701,20 +2053,32 @@
   });
 
   // ---------- Brush, Eyedropper & Pan/Zoom Interactions ----------
+  const BRUSH_TOOLS = ["protect", "add", "erase", "touchup", "restore"];
+  const POST_TOOLS = ["touchup", "restore"];
+  const MASK_TOOLS = ["eyedropper", "protect", "add", "erase"];
+
   function setTool(tool) {
+    if (POST_TOOLS.includes(tool) && !state.cleanedImg) {
+      return;
+    }
     state.tool = tool;
-    for (const tName of ["pan", "eyedropper", "protect", "add", "erase"]) {
+    for (const tName of ["pan", "eyedropper", "protect", "add", "erase", "touchup", "restore"]) {
       $(`tool-${tName}`).classList.toggle("active", tName === tool);
     }
-    const isBrush = ["protect", "add", "erase"].includes(tool) && !state.spaceHeld;
+    const isBrush = BRUSH_TOOLS.includes(tool) && !state.spaceHeld;
     const isEye = tool === "eyedropper" && !state.spaceHeld;
     canvas.classList.toggle("painting", isBrush);
     canvas.classList.toggle("eyedropper", isEye);
     if (!isBrush) brushCursor.classList.add("hidden");
 
-    if (tool !== "pan" && state.origImg && state.viewMode !== "mask") {
+    if (POST_TOOLS.includes(tool) && state.origImg) {
+      if (state.viewMode !== "after" && state.viewMode !== "split") {
+        setViewMode("after");
+      }
+    } else if (MASK_TOOLS.includes(tool) && state.origImg && state.viewMode !== "mask") {
       setViewMode("mask");
     }
+    render();
   }
 
   $("tool-pan").addEventListener("click", () => setTool("pan"));
@@ -1722,29 +2086,86 @@
   $("tool-protect").addEventListener("click", () => setTool("protect"));
   $("tool-add").addEventListener("click", () => setTool("add"));
   $("tool-erase").addEventListener("click", () => setTool("erase"));
+  $("tool-touchup").addEventListener("click", () => setTool("touchup"));
+  $("tool-restore").addEventListener("click", () => setTool("restore"));
 
-  function pushUndo() {
+  function snapshotMaskState() {
     const pCtx = state.protectCanvas.getContext("2d");
     const aCtx = state.addCanvas.getContext("2d");
-    state.history.push({
+    return {
       protect: pCtx.getImageData(0, 0, state.prevW, state.prevH),
       add: aCtx.getImageData(0, 0, state.prevW, state.prevH),
-    });
-    if (state.history.length > 20) state.history.shift();
-    $("btn-undo").disabled = false;
+    };
   }
 
-  function undo() {
-    if (!state.history.length) return;
-    const snap = state.history.pop();
+  function applyMaskSnapshot(snap) {
     state.protectCanvas.getContext("2d").putImageData(snap.protect, 0, 0);
     state.addCanvas.getContext("2d").putImageData(snap.add, 0, 0);
-    $("btn-undo").disabled = state.history.length === 0;
     scheduleMaskUpdate(10, true);
     render();
   }
 
-  $("btn-undo").addEventListener("click", undo);
+  function pushUndo() {
+    state.history.push(snapshotMaskState());
+    if (state.history.length > 25) state.history.shift();
+    state.redoHistory = [];
+    syncUndoRedoButtons();
+  }
+
+  async function postUndoRedo(action) {
+    if (!state.sessionId || !state.cleanedImg || state.postEditBusy) return;
+    const isUndo = action === "undo";
+    if (isUndo && !state.canPostUndo) return;
+    if (!isUndo && !state.canPostRedo) return;
+    state.postEditBusy = true;
+    syncUndoRedoButtons();
+    try {
+      const res = await fetch(`/api/session/${state.sessionId}/post-${action}`, { method: "POST" });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.canPostUndo = !!data.can_undo;
+      state.canPostRedo = !!data.can_redo;
+      if (data.changed && data.cleaned_url) {
+        state.cleanedImg = await loadImg(data.cleaned_url);
+        render();
+        setStatus(t(isUndo ? "status_post_undo" : "status_post_redo"));
+      }
+    } catch (err) {
+      setStatus(formatErr(err.message));
+    } finally {
+      state.postEditBusy = false;
+      syncUndoRedoButtons();
+    }
+  }
+
+  function handleUndo() {
+    if (isPostEditContext()) {
+      postUndoRedo("undo");
+      return;
+    }
+    if (!state.history.length) return;
+    state.redoHistory.push(snapshotMaskState());
+    if (state.redoHistory.length > 25) state.redoHistory.shift();
+    const snap = state.history.pop();
+    applyMaskSnapshot(snap);
+    syncUndoRedoButtons();
+  }
+
+  function handleRedo() {
+    if (isPostEditContext()) {
+      postUndoRedo("redo");
+      return;
+    }
+    if (!state.redoHistory.length) return;
+    state.history.push(snapshotMaskState());
+    if (state.history.length > 25) state.history.shift();
+    const snap = state.redoHistory.pop();
+    applyMaskSnapshot(snap);
+    syncUndoRedoButtons();
+  }
+
+  $("btn-undo").addEventListener("click", handleUndo);
+  $("btn-redo").addEventListener("click", handleRedo);
   $("btn-clear-strokes").addEventListener("click", () => {
     if (!state.sessionId) return;
     pushUndo();
@@ -1838,11 +2259,75 @@
     } else if (state.tool === "erase") {
       drawOn(state.protectCanvas, "rgba(0,0,0,1)", true);
       drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
+    } else if (state.tool === "restore") {
+      drawOn(state.liveStrokeCanvas, "rgba(255,255,255,1)", false);
+      state.liveStrokeHasPixels = true;
+    } else if (state.tool === "touchup") {
+      drawOn(state.liveStrokeCanvas, "rgba(79,179,255,1)", false);
+      state.liveStrokeHasPixels = true;
+    }
+  }
+
+  async function commitPostCleanStroke() {
+    if (!state.sessionId || !state.cleanedImg || !state.liveStrokePoints.length) {
+      clearLiveStroke();
+      render();
+      return;
+    }
+    const tool = state.tool;
+    const pts = state.liveStrokePoints.slice();
+    const radiusNorm = (state.brushRadius / state.zoom) / Math.max(1, Math.max(state.prevW, state.prevH));
+    state.postEditBusy = true;
+    syncUndoRedoButtons();
+    setStatus(t(tool === "restore" ? "status_restoring" : "status_touchup_busy"));
+
+    try {
+      const endpoint =
+        tool === "restore"
+          ? `/api/session/${state.sessionId}/restore-stroke`
+          : `/api/session/${state.sessionId}/touchup-stroke`;
+      const body =
+        tool === "restore"
+          ? { points: pts, radius_norm: radiusNorm, feather_ratio: 0.25 }
+          : {
+              points: pts,
+              radius_norm: radiusNorm,
+              method: $("healer-select").value,
+              grain_match: parseInt($("grain-match").value, 10) / 100.0,
+              feather_sigma: 1.4,
+            };
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: res.statusText }));
+        throw new Error(err.detail || t("err_post_edit"));
+      }
+      const data = await res.json();
+      state.cleanedImg = await loadImg(data.cleaned_url);
+      state.canPostUndo = !!data.can_undo;
+      state.canPostRedo = !!data.can_redo;
+      clearLiveStroke();
+      render();
+      setStatus(
+        t(tool === "restore" ? "status_restored" : "status_touchup_done", {
+          ms: Math.round(data.elapsed_ms || 0),
+        })
+      );
+    } catch (err) {
+      clearLiveStroke();
+      render();
+      setStatus(formatErr(err.message));
+    } finally {
+      state.postEditBusy = false;
+      syncUndoRedoButtons();
     }
   }
 
   function updateBrushCursor(clientX, clientY) {
-    const isBrush = ["protect", "add", "erase"].includes(state.tool) && !state.spaceHeld && state.origImg;
+    const isBrush = BRUSH_TOOLS.includes(state.tool) && !state.spaceHeld && state.origImg;
     if (!isBrush) {
       brushCursor.classList.add("hidden");
       return;
@@ -1854,8 +2339,14 @@
     brushCursor.style.height = `${d}px`;
     brushCursor.style.left = `${clientX - rect.left}px`;
     brushCursor.style.top = `${clientY - rect.top}px`;
-    brushCursor.style.borderColor =
-      state.tool === "protect" ? "#34d399" : state.tool === "add" ? "#fb5660" : "#ffffff";
+    const colorMap = {
+      protect: "#34d399",
+      add: "#fb5660",
+      erase: "#ffffff",
+      restore: "#f59e0b",
+      touchup: "#4fb3ff",
+    };
+    brushCursor.style.borderColor = colorMap[state.tool] || "#ffffff";
   }
 
   canvas.addEventListener("pointerdown", (e) => {
@@ -1878,8 +2369,26 @@
       if (pt.x >= 0 && pt.x <= state.prevW && pt.y >= 0 && pt.y <= state.prevH) {
         const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, state.prevW - 1)));
         const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, state.prevH - 1)));
-        addEyedropperSample(nx, ny, e.altKey);
+        addEyedropperSample(nx, ny, e.altKey, e.shiftKey);
       }
+      return;
+    }
+
+    if (e.button === 0 && POST_TOOLS.includes(state.tool)) {
+      if (!state.cleanedImg || state.postEditBusy) return;
+      if (state.viewMode !== "after" && state.viewMode !== "split") {
+        setViewMode("after");
+      }
+      const pt = screenToImg(sx, sy);
+      if (pt.x < 0 || pt.x > state.prevW || pt.y < 0 || pt.y > state.prevH) return;
+      clearLiveStroke();
+      state.isPainting = true;
+      state.lastImgPt = pt;
+      const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, state.prevW - 1)));
+      const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, state.prevH - 1)));
+      state.liveStrokePoints.push([nx, ny]);
+      paintStroke(pt, pt);
+      render();
       return;
     }
 
@@ -1913,6 +2422,18 @@
 
     if (state.isPainting) {
       const pt = screenToImg(state.hoverScreenX, state.hoverScreenY);
+      if (POST_TOOLS.includes(state.tool)) {
+        const prev = state.lastImgPt;
+        if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 1.5) {
+          const nx = Math.max(0, Math.min(1, pt.x / Math.max(1, state.prevW - 1)));
+          const ny = Math.max(0, Math.min(1, pt.y / Math.max(1, state.prevH - 1)));
+          state.liveStrokePoints.push([nx, ny]);
+          paintStroke(prev || pt, pt);
+          state.lastImgPt = pt;
+          render();
+        }
+        return;
+      }
       paintStroke(state.lastImgPt || pt, pt);
       state.lastImgPt = pt;
       render();
@@ -1932,7 +2453,11 @@
     if (state.isPainting) {
       state.isPainting = false;
       state.lastImgPt = null;
-      scheduleMaskUpdate(20, true);
+      if (POST_TOOLS.includes(state.tool)) {
+        commitPostCleanStroke();
+      } else {
+        scheduleMaskUpdate(20, true);
+      }
     }
   });
 
@@ -2128,6 +2653,10 @@
 
   // ---------- Keyboard Shortcuts ----------
   window.addEventListener("keydown", (e) => {
+    if (e.key === "Shift") {
+      state.shiftHeld = true;
+      if (state.tool === "eyedropper") render();
+    }
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
     if (!$("app-dialog-modal").classList.contains("hidden")) {
       return;
@@ -2137,38 +2666,52 @@
       !$("feedback-modal").classList.contains("hidden") ||
       !$("donate-modal").classList.contains("hidden") ||
       !$("external-modal").classList.contains("hidden") ||
+      !$("help-modal").classList.contains("hidden") ||
       !$("about-modal").classList.contains("hidden")
     ) {
       if (e.key === "Escape") {
         $("feedback-modal").classList.add("hidden");
         $("donate-modal").classList.add("hidden");
         $("external-modal").classList.add("hidden");
+        $("help-modal").classList.add("hidden");
         $("about-modal").classList.add("hidden");
       }
       return;
     }
+    const lowerKey = e.key.toLowerCase();
     if (e.code === "Space") {
       e.preventDefault();
       state.spaceHeld = true;
       canvas.classList.remove("painting");
       canvas.classList.remove("eyedropper");
       brushCursor.classList.add("hidden");
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    } else if ((e.ctrlKey || e.metaKey) && lowerKey === "z") {
       e.preventDefault();
-      undo();
-    } else if (e.key.toLowerCase() === "h") {
+      if (e.shiftKey) {
+        handleRedo();
+      } else {
+        handleUndo();
+      }
+    } else if ((e.ctrlKey || e.metaKey) && lowerKey === "y") {
+      e.preventDefault();
+      handleRedo();
+    } else if (lowerKey === "h") {
       setTool("pan");
-    } else if (e.key.toLowerCase() === "i") {
+    } else if (lowerKey === "i") {
       setTool("eyedropper");
-    } else if (e.key.toLowerCase() === "s") {
+    } else if (lowerKey === "s") {
       runAutoProtect();
-    } else if (e.key.toLowerCase() === "p") {
+    } else if (lowerKey === "p") {
       setTool("protect");
-    } else if (e.key.toLowerCase() === "a") {
+    } else if (lowerKey === "a") {
       setTool("add");
-    } else if (e.key.toLowerCase() === "e") {
+    } else if (lowerKey === "e") {
       setTool("erase");
-    } else if (e.key.toLowerCase() === "m") {
+    } else if (lowerKey === "t") {
+      if (state.cleanedImg) setTool("touchup");
+    } else if (lowerKey === "r") {
+      if (state.cleanedImg) setTool("restore");
+    } else if (lowerKey === "m") {
       if (state.viewMode === "mask" && state.cleanedImg) {
         setViewMode("split");
       } else {
@@ -2182,6 +2725,9 @@
       setBrushRadius(state.brushRadius - 8);
     } else if (e.key === "]") {
       setBrushRadius(state.brushRadius + 8);
+    } else if (e.key === "?") {
+      e.preventDefault();
+      openHelpModal("tools");
     } else if (e.key === "\\") {
       if (state.origImg) {
         state.holdBefore = true;
@@ -2192,16 +2738,30 @@
   });
 
   window.addEventListener("keyup", (e) => {
+    if (e.key === "Shift") {
+      state.shiftHeld = false;
+      if (state.tool === "eyedropper") render();
+    }
     if (e.code === "Space") {
       state.spaceHeld = false;
-      canvas.classList.toggle("painting", ["protect", "add", "erase"].includes(state.tool));
+      canvas.classList.toggle("painting", BRUSH_TOOLS.includes(state.tool));
       canvas.classList.toggle("eyedropper", state.tool === "eyedropper");
+    } else if (e.key === "?") {
+      e.preventDefault();
+      openHelpModal("tools");
     } else if (e.key === "\\") {
       state.holdBefore = false;
       if (state.viewMode === "split" && state.cleanedImg) {
         splitHandle.classList.remove("hidden");
       }
       render();
+    }
+  });
+
+  window.addEventListener("blur", () => {
+    if (state.shiftHeld) {
+      state.shiftHeld = false;
+      if (state.tool === "eyedropper") render();
     }
   });
 
@@ -2252,6 +2812,16 @@
   renderSampleChips();
   refreshStatus();
   checkForUpdates();
+
+  // Auto-open photo passed via command line / "Open With -> Gırgır"
+  fetch("/api/startup-file")
+    .then((r) => (r.ok ? r.json() : null))
+    .then((data) => {
+      if (data && data.path) {
+        openLocalPath(data.path);
+      }
+    })
+    .catch(() => {});
 
   // Show first-launch AI training privacy & opt-out notice once
   if (!localStorage.getItem("girgir_onboarding_seen")) {

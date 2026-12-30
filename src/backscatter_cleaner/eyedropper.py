@@ -40,6 +40,7 @@ class EyedropperSample:
     est_area_px: int  # Estimated spot area at full image resolution
     est_radius_px: float  # Estimated spot radius in full-res pixels
     local_sigma: float  # Local texture/noise level where user clicked
+    negative: bool = False  # True for Shift+Click exclusion samples
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -90,6 +91,7 @@ def extract_spot_sample(
     sample_id: str,
     local_sigma_map: Optional[np.ndarray] = None,
     snap_radius_px: Optional[int] = None,
+    negative: bool = False,
 ) -> EyedropperSample:
     """Snap tightly to the backscatter peak right under (nx, ny) and extract its signature."""
     h, w = rgb_full.shape[:2]
@@ -201,6 +203,7 @@ def extract_spot_sample(
         est_area_px=est_area,
         est_radius_px=round(est_radius, 2),
         local_sigma=round(loc_sig, 4),
+        negative=bool(negative),
     )
 
 
@@ -240,13 +243,14 @@ def match_similar_spots(
     luma_smooth = cv2.GaussianBlur(luma_work, (0, 0), sigmaX=pre_sig)
 
     # Precompute negative sample vectors once (if any)
-    neg_vecs: list[tuple[np.ndarray, np.ndarray]] = []
+    neg_vecs: list[tuple[np.ndarray, np.ndarray, float]] = []
     if negative_samples:
         for neg in negative_samples:
             neg_vecs.append(
                 (
                     np.array(neg.delta_rgb, dtype=np.float32),
                     np.array(neg.peak_rgb, dtype=np.float32),
+                    float(neg.bg_luma),
                 )
             )
 
@@ -327,12 +331,19 @@ def match_similar_spots(
             ok = ok_tint & ok_color
 
             if neg_vecs and np.any(ok):
+                bg_c_luma = (0.2126 * bg_c[:, 0] + 0.7152 * bg_c[:, 1] + 0.0722 * bg_c[:, 2]).astype(np.float32)
                 diff_d = drgb_c - s_drgb[None, :]
-                d_pos_sq = np.sum(diff_d * diff_d, axis=1) + 0.5 * dist_sq
-                for neg_drgb, neg_prgb in neg_vecs:
+                pos_bg_diff = bg_c_luma - float(samp.bg_luma)
+                d_pos_sq = np.sum(diff_d * diff_d, axis=1) + 0.5 * dist_sq + 0.35 * (pos_bg_diff * pos_bg_diff)
+                for neg_drgb, neg_prgb, neg_bg_luma in neg_vecs:
                     nd = drgb_c - neg_drgb[None, :]
                     np_diff = rgb_c - neg_prgb[None, :]
-                    d_neg_sq = np.sum(nd * nd, axis=1) + 0.5 * np.sum(np_diff * np_diff, axis=1)
+                    neg_bg_diff = bg_c_luma - neg_bg_luma
+                    d_neg_sq = (
+                        np.sum(nd * nd, axis=1)
+                        + 0.5 * np.sum(np_diff * np_diff, axis=1)
+                        + 0.35 * (neg_bg_diff * neg_bg_diff)
+                    )
                     ok &= ~(d_neg_sq < d_pos_sq)
 
             cand[pre_cand] = ok.astype(np.uint8)
@@ -444,6 +455,32 @@ def match_similar_spots(
             else protect_mask
         )
         final_mask[prot_r > 127] = 0
+
+    # Suppress the exact clicked connected component of each negative sample
+    # (unless a positive sample was explicitly clicked inside the same component)
+    if negative_samples and np.any(final_mask):
+        n_neg_cc, neg_labels = cv2.connectedComponents(final_mask, connectivity=8)
+        if n_neg_cc > 1:
+            pos_protected_labels = set()
+            for ps in samples:
+                px = int(np.clip(round(ps.nx * (w - 1)), 0, w - 1))
+                py = int(np.clip(round(ps.ny * (h - 1)), 0, h - 1))
+                lbl = int(neg_labels[py, px])
+                if lbl > 0:
+                    pos_protected_labels.add(lbl)
+            drop_labels = []
+            for ns in negative_samples:
+                nx_i = int(np.clip(round(ns.nx * (w - 1)), 0, w - 1))
+                ny_i = int(np.clip(round(ns.ny * (h - 1)), 0, h - 1))
+                lbl = int(neg_labels[ny_i, nx_i])
+                if lbl > 0 and lbl not in pos_protected_labels:
+                    drop_labels.append(lbl)
+            if drop_labels:
+                keep_lut = np.full(n_neg_cc, 255, dtype=np.uint8)
+                keep_lut[0] = 0
+                for lbl in drop_labels:
+                    keep_lut[lbl] = 0
+                final_mask = keep_lut[neg_labels]
 
     # Recount final spots cleanly
     n_final, _ = cv2.connectedComponents(final_mask, connectivity=8)

@@ -49,8 +49,17 @@ from .healer import (
     download_lama_model,
     is_lama_available,
 )
-from .io_utils import ImageData, encode_preview_image, load_image_bytes, save_image_bytes
+from .io_utils import (
+    SUPPORTED_EXTS,
+    ImageData,
+    encode_preview_image,
+    load_image,
+    load_image_bytes,
+    save_image,
+    save_image_bytes,
+)
 from .mask_ops import MaskParams, MaskStats, build_mask
+from .ort_utils import get_ort_acceleration_info
 from .paths import get_data_root, get_web_dir, is_frozen
 from .subject_protect import SubjectProtector, U2NETP_FILENAME
 from .updater import (
@@ -65,10 +74,39 @@ WEB_DIR = get_web_dir()
 PREVIEW_MAX_DIM = 2200
 
 
+MAX_POST_HISTORY = 30
+
+
 class SampleRequest(BaseModel):
     nx: float
     ny: float
     snap_radius_px: Optional[int] = None  # Zoom-aware snap radius in preview pixels (0 = exact click)
+    negative: bool = False  # True for Shift+Click exclusion sample
+
+
+class RestoreStrokeRequest(BaseModel):
+    points: list[list[float]]  # Normalized [[nx, ny], ...]
+    radius_norm: float
+    feather_ratio: float = 0.25
+
+
+class TouchUpStrokeRequest(BaseModel):
+    points: list[list[float]]  # Normalized [[nx, ny], ...]
+    radius_norm: float
+    method: str = "hybrid"
+    grain_match: float = 0.7
+    feather_sigma: float = 1.4
+
+
+class OpenLocalRequest(BaseModel):
+    path: str
+    detector: str = "classical"
+
+
+class SaveLocalRequest(BaseModel):
+    path: str
+    fmt: str = "original"
+    quality: int = Field(95, ge=70, le=100)
 
 
 class MaskRequest(BaseModel):
@@ -91,6 +129,10 @@ class HealRequest(MaskRequest):
     method: str = "hybrid"
     grain_match: float = 0.7
     feather_sigma: float = 1.4
+
+
+class SaveMaskLocalRequest(MaskRequest):
+    path: str
 
 
 class AutoProtectRequest(BaseModel):
@@ -195,6 +237,17 @@ class HealJobState:
 
 
 @dataclass
+class PostEditDiff:
+    y0: int
+    y1: int
+    x0: int
+    x1: int
+    before_patch: np.ndarray
+    after_patch: np.ndarray
+    kind: str  # "restore" | "touchup"
+
+
+@dataclass
 class PhotoSession:
     session_id: str
     filename: str
@@ -208,10 +261,14 @@ class PhotoSession:
     preview_bg: np.ndarray
     preview_sigma: Optional[np.ndarray]
     original_preview_bytes: bytes
+    source_path: Optional[Path] = None
     samples: list[EyedropperSample] = field(default_factory=list)
+    negative_samples: list[EyedropperSample] = field(default_factory=list)
     cleaned_rgb: Optional[np.ndarray] = None
     cleaned_preview_bytes: Optional[bytes] = None
     last_full_mask: Optional[np.ndarray] = None
+    post_undo_stack: list[PostEditDiff] = field(default_factory=list)
+    post_redo_stack: list[PostEditDiff] = field(default_factory=list)
     heal_job: HealJobState = field(default_factory=HealJobState)
     created_at: float = field(default_factory=time.time)
 
@@ -300,6 +357,63 @@ def _build_preview_maps(
     return p_prob, p_bg, p_sig
 
 
+def _rasterize_stroke_roi(
+    h: int,
+    w: int,
+    points: list[list[float]],
+    radius_norm: float,
+    pad_px: int,
+) -> Optional[tuple[int, int, int, int, np.ndarray, int]]:
+    """Rasterize a normalized brush polyline onto a tight padded ROI uint8 mask (0/255)."""
+    valid_pts: list[tuple[int, int]] = []
+    for pt in points:
+        if not isinstance(pt, (list, tuple)) or len(pt) < 2:
+            continue
+        nx = float(np.clip(float(pt[0]), 0.0, 1.0))
+        ny = float(np.clip(float(pt[1]), 0.0, 1.0))
+        px = int(np.clip(round(nx * max(0, w - 1)), 0, max(0, w - 1)))
+        py = int(np.clip(round(ny * max(0, h - 1)), 0, max(0, h - 1)))
+        valid_pts.append((px, py))
+
+    if not valid_pts:
+        return None
+
+    full_r = max(2, int(round(float(np.clip(radius_norm, 0.0005, 0.25)) * max(w, h))))
+    xs = [p[0] for p in valid_pts]
+    ys = [p[1] for p in valid_pts]
+    pad = full_r + max(0, int(pad_px))
+    x0 = max(0, min(xs) - pad)
+    y0 = max(0, min(ys) - pad)
+    x1 = min(w, max(xs) + pad + 1)
+    y1 = min(h, max(ys) + pad + 1)
+    if x1 <= x0 or y1 <= y0:
+        return None
+
+    mask = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    local_pts = [(p[0] - x0, p[1] - y0) for p in valid_pts]
+    if len(local_pts) == 1:
+        cv2.circle(mask, local_pts[0], full_r, 255, -1)
+    else:
+        for i in range(len(local_pts) - 1):
+            cv2.line(mask, local_pts[i], local_pts[i + 1], 255, thickness=full_r * 2, lineType=cv2.LINE_AA)
+            cv2.circle(mask, local_pts[i + 1], full_r, 255, -1)
+        cv2.circle(mask, local_pts[0], full_r, 255, -1)
+    _, mask = cv2.threshold(mask, 127, 255, cv2.THRESH_BINARY)
+    return x0, y0, x1, y1, mask, full_r
+
+
+def _resolve_export_target(fmt: str) -> tuple[Optional[str], Optional[int]]:
+    if fmt == "tiff16":
+        return "TIFF", 16
+    if fmt == "png16":
+        return "PNG", 16
+    if fmt == "png":
+        return "PNG", 8
+    if fmt == "jpeg":
+        return "JPEG", 8
+    return None, None
+
+
 def _compute_session_mask(
     sess: PhotoSession,
     req: MaskRequest,
@@ -353,6 +467,7 @@ def _compute_session_mask(
             local_sigma_work=sig_arr,
             protect_mask=prot,
             add_mask=add,
+            negative_samples=sess.negative_samples or None,
         )
 
     if auto_mask is not None and sample_mask is not None:
@@ -373,7 +488,7 @@ def _compute_session_mask(
     return auto_mask, auto_stats, prot
 
 
-def create_app() -> FastAPI:
+def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
     app = FastAPI(title="Gırgır — Underwater Backscatter Studio", version=__version__)
 
     sessions: dict[str, PhotoSession] = {}
@@ -388,6 +503,7 @@ def create_app() -> FastAPI:
         "error": None,
     }
     download_lock = threading.Lock()
+    startup_lock = threading.Lock()
     lifecycle = ClientLifecycle()
 
     def has_active_jobs() -> bool:
@@ -399,6 +515,8 @@ def create_app() -> FastAPI:
     app.state.lifecycle = lifecycle
     app.state.has_active_jobs = has_active_jobs
     app.state.request_shutdown = None
+    app.state.native_desktop = False
+    app.state.initial_file = str(Path(initial_file).resolve()) if initial_file else ""
 
     update_state = {
         "state": "idle",  # idle | downloading | applying | error
@@ -445,6 +563,8 @@ def create_app() -> FastAPI:
             cancel_event=cancel_event,
         )
         sess.cleaned_rgb = cleaned_rgb
+        sess.post_undo_stack.clear()
+        sess.post_redo_stack.clear()
         sess.cleaned_preview_bytes = encode_preview_image(
             cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
         )
@@ -459,16 +579,98 @@ def create_app() -> FastAPI:
             "telea_patches": h_stats.telea_patches,
             "pixels_healed": h_stats.pixels_healed,
             "heal_s": heal_s,
+            "can_undo": False,
+            "can_redo": False,
             "cleaned_url": f"/api/session/{sess.session_id}/cleaned?t={int(time.time() * 1000)}",
         }
 
+    def _create_session_from_image(
+        img: ImageData,
+        filename: str,
+        detector: str,
+        t0: float,
+    ) -> dict:
+        try:
+            det = get_detector(detector)
+            det_res = det.detect(img.rgb)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
+        detect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+
+        max_dim = max(img.width, img.height)
+        if max_dim > PREVIEW_MAX_DIM:
+            scale = PREVIEW_MAX_DIM / float(max_dim)
+            pw = max(1, int(round(img.width * scale)))
+            ph = max(1, int(round(img.height * scale)))
+            p_rgb = cv2.resize(img.rgb, (pw, ph), interpolation=cv2.INTER_AREA).astype(np.float32)
+        else:
+            scale = 1.0
+            pw, ph = img.width, img.height
+            p_rgb = img.rgb
+
+        p_prob, p_bg, p_sig = _build_preview_maps(det_res, pw, ph, scale)
+        orig_preview = encode_preview_image(img.rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93)
+
+        while len(sessions) >= 4:
+            oldest = min(sessions.values(), key=lambda s: s.created_at)
+            sessions.pop(oldest.session_id, None)
+
+        sid = uuid.uuid4().hex[:12]
+        sessions[sid] = PhotoSession(
+            session_id=sid,
+            filename=filename,
+            image=img,
+            detection=det_res,
+            preview_width=pw,
+            preview_height=ph,
+            preview_scale=scale,
+            preview_rgb=p_rgb,
+            preview_prob=p_prob,
+            preview_bg=p_bg,
+            preview_sigma=p_sig,
+            original_preview_bytes=orig_preview,
+            source_path=img.source_path,
+        )
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            healer.warmup_lama_async()
+
+        src_path = str(img.source_path) if img.source_path else ""
+        src_dir = str(img.source_path.parent) if img.source_path else ""
+        return {
+            "session_id": sid,
+            "filename": filename,
+            "source_path": src_path,
+            "source_dir": src_dir,
+            "width": img.width,
+            "height": img.height,
+            "preview_width": pw,
+            "preview_height": ph,
+            "bit_depth": img.bit_depth,
+            "format": img.source_format,
+            "detector": det_res.detector_name,
+            "detect_ms": detect_ms,
+            "detected_owner": extract_owner_display_name(img.exif_bytes),
+            "original_url": f"/api/session/{sid}/original",
+        }
+
+    def _push_post_diff(sess: PhotoSession, diff: PostEditDiff) -> None:
+        sess.post_undo_stack.append(diff)
+        if len(sess.post_undo_stack) > MAX_POST_HISTORY:
+            sess.post_undo_stack.pop(0)
+        sess.post_redo_stack.clear()
+
     @app.get("/api/status")
     def api_status():
+        accel = get_ort_acceleration_info()
         return {
             "app_version": __version__,
             "lama_available": is_lama_available(DEFAULT_LAMA_PATH),
             "lama_path": str(DEFAULT_LAMA_PATH),
             "subject_protect_available": subject_protector.available,
+            "ort_provider": accel["provider"],
+            "gpu_active": accel["gpu_active"],
+            "gpu_device": accel["device_name"],
+            "native_desktop": bool(getattr(app.state, "native_desktop", False)),
             "downloading": download_state["downloading"],
             "downloaded_bytes": download_state["downloaded_bytes"],
             "total_bytes": download_state["total_bytes"],
@@ -478,6 +680,14 @@ def create_app() -> FastAPI:
             "feedback_form_url": get_feedback_form_url(),
             "detectors": _discover_detectors(),
         }
+
+    @app.get("/api/startup-file")
+    def api_startup_file():
+        """Return and clear the one-shot startup image file path passed via CLI / Open With."""
+        with startup_lock:
+            path = str(getattr(app.state, "initial_file", "") or "")
+            app.state.initial_file = ""
+        return {"path": path}
 
     @app.post("/api/client/heartbeat")
     def api_client_heartbeat(
@@ -602,72 +812,37 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="Empty upload")
 
         t0 = time.perf_counter()
+        fname = file.filename or "photo.png"
         try:
-            img = load_image_bytes(raw, filename=file.filename or "photo.png")
+            img = load_image_bytes(raw, filename=fname)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
 
+        return _create_session_from_image(img, fname, detector, t0)
+
+    @app.post("/api/open-local")
+    def api_open_local(req: OpenLocalRequest):
+        """Open a photo directly from disk (avoids HTTP upload buffering on large 16-bit TIFFs)."""
+        raw_path = (req.path or "").strip()
+        if not raw_path:
+            raise HTTPException(status_code=400, detail="Missing file path")
+        p = Path(raw_path).expanduser()
+        if not p.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {p}")
+        if p.suffix.lower() not in SUPPORTED_EXTS:
+            raise HTTPException(status_code=400, detail=f"Unsupported file format: {p.suffix}")
+
+        t0 = time.perf_counter()
         try:
-            det = get_detector(detector)
-            det_res = det.detect(img.rgb)
+            img = load_image(p)
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Detection failed: {exc}")
-        detect_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            raise HTTPException(status_code=400, detail=f"Could not decode image: {exc}")
 
-        max_dim = max(img.width, img.height)
-        if max_dim > PREVIEW_MAX_DIM:
-            scale = PREVIEW_MAX_DIM / float(max_dim)
-            pw = max(1, int(round(img.width * scale)))
-            ph = max(1, int(round(img.height * scale)))
-            p_rgb = cv2.resize(img.rgb, (pw, ph), interpolation=cv2.INTER_AREA).astype(np.float32)
-        else:
-            scale = 1.0
-            pw, ph = img.width, img.height
-            p_rgb = img.rgb
-
-        p_prob, p_bg, p_sig = _build_preview_maps(det_res, pw, ph, scale)
-        orig_preview = encode_preview_image(img.rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93)
-
-        while len(sessions) >= 4:
-            oldest = min(sessions.values(), key=lambda s: s.created_at)
-            sessions.pop(oldest.session_id, None)
-
-        sid = uuid.uuid4().hex[:12]
-        sessions[sid] = PhotoSession(
-            session_id=sid,
-            filename=file.filename or "photo.png",
-            image=img,
-            detection=det_res,
-            preview_width=pw,
-            preview_height=ph,
-            preview_scale=scale,
-            preview_rgb=p_rgb,
-            preview_prob=p_prob,
-            preview_bg=p_bg,
-            preview_sigma=p_sig,
-            original_preview_bytes=orig_preview,
-        )
-        if "PYTEST_CURRENT_TEST" not in os.environ:
-            healer.warmup_lama_async()
-
-        return {
-            "session_id": sid,
-            "filename": file.filename or "photo.png",
-            "width": img.width,
-            "height": img.height,
-            "preview_width": pw,
-            "preview_height": ph,
-            "bit_depth": img.bit_depth,
-            "format": img.source_format,
-            "detector": det_res.detector_name,
-            "detect_ms": detect_ms,
-            "detected_owner": extract_owner_display_name(img.exif_bytes),
-            "original_url": f"/api/session/{sid}/original",
-        }
+        return _create_session_from_image(img, p.name, req.detector, t0)
 
     @app.post("/api/session/{sid}/sample")
     def api_add_sample(sid: str, req: SampleRequest):
-        """Sample a clicked backscatter point with the Eyedropper tool."""
+        """Sample a clicked backscatter point (or Shift+Click negative exclusion) with Eyedropper."""
         sess = sessions.get(sid)
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -683,11 +858,16 @@ def create_app() -> FastAPI:
             sample_id=sample_id,
             local_sigma_map=sess.detection.local_sigma,
             snap_radius_px=full_snap,
+            negative=req.negative,
         )
-        sess.samples.append(samp)
+        if req.negative:
+            sess.negative_samples.append(samp)
+        else:
+            sess.samples.append(samp)
         return {
             "sample": samp.to_dict(),
             "samples": [s.to_dict() for s in sess.samples],
+            "negative_samples": [s.to_dict() for s in sess.negative_samples],
         }
 
     @app.delete("/api/session/{sid}/samples/{sample_id}")
@@ -696,7 +876,11 @@ def create_app() -> FastAPI:
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
         sess.samples = [s for s in sess.samples if s.id != sample_id]
-        return {"samples": [s.to_dict() for s in sess.samples]}
+        sess.negative_samples = [s for s in sess.negative_samples if s.id != sample_id]
+        return {
+            "samples": [s.to_dict() for s in sess.samples],
+            "negative_samples": [s.to_dict() for s in sess.negative_samples],
+        }
 
     @app.post("/api/session/{sid}/samples/clear")
     def api_clear_samples(sid: str):
@@ -704,7 +888,8 @@ def create_app() -> FastAPI:
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
         sess.samples.clear()
-        return {"samples": []}
+        sess.negative_samples.clear()
+        return {"samples": [], "negative_samples": []}
 
     @app.post("/api/session/{sid}/redetect")
     def api_redetect(sid: str, detector: str = Query("classical")):
@@ -857,6 +1042,183 @@ def create_app() -> FastAPI:
         sess.heal_job.cancel_event.set()
         return {"status": "cancelling"}
 
+    @app.post("/api/session/{sid}/restore-stroke")
+    def api_restore_stroke(sid: str, req: RestoreStrokeRequest):
+        """Paint original unhealed pixels back onto any over-healed area on the After view."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before restoring original pixels")
+
+        t0 = time.perf_counter()
+        h, w = sess.cleaned_rgb.shape[:2]
+        full_r_est = max(2, int(round(float(np.clip(req.radius_norm, 0.0005, 0.25)) * max(w, h))))
+        feather_sigma = float(np.clip(full_r_est * req.feather_ratio, 1.2, 12.0))
+        pad = int(np.ceil(feather_sigma * 3.5)) + 2
+
+        roi = _rasterize_stroke_roi(h, w, req.points, req.radius_norm, pad_px=pad)
+        if roi is None:
+            raise HTTPException(status_code=400, detail="No valid stroke points provided")
+        x0, y0, x1, y1, roi_mask, _ = roi
+
+        alpha = (roi_mask > 127).astype(np.float32)
+        if feather_sigma > 0.1:
+            alpha = cv2.GaussianBlur(alpha, (0, 0), sigmaX=feather_sigma, sigmaY=feather_sigma)
+            alpha = np.clip(alpha, 0.0, 1.0)
+        alpha3 = alpha[:, :, None]
+
+        before_patch = sess.cleaned_rgb[y0:y1, x0:x1].copy()
+        orig_patch = sess.image.rgb[y0:y1, x0:x1]
+        after_patch = np.clip(before_patch * (1.0 - alpha3) + orig_patch * alpha3, 0.0, 1.0).astype(np.float32)
+
+        sess.cleaned_rgb[y0:y1, x0:x1] = after_patch
+        _push_post_diff(
+            sess,
+            PostEditDiff(
+                y0=y0,
+                y1=y1,
+                x0=x0,
+                x1=x1,
+                before_patch=before_patch,
+                after_patch=after_patch.copy(),
+                kind="restore",
+            ),
+        )
+        sess.cleaned_preview_bytes = encode_preview_image(
+            sess.cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return {
+            "cleaned_url": f"/api/session/{sid}/cleaned?t={int(time.time() * 1000)}",
+            "can_undo": len(sess.post_undo_stack) > 0,
+            "can_redo": len(sess.post_redo_stack) > 0,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    @app.post("/api/session/{sid}/touchup-stroke")
+    def api_touchup_stroke(sid: str, req: TouchUpStrokeRequest):
+        """Incrementally heal a single brushed speck/stroke on the cleaned result."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before spot touch-up")
+
+        t0 = time.perf_counter()
+        h, w = sess.cleaned_rgb.shape[:2]
+        # First rasterize tight stroke bbox to measure stroke span and diff bbox
+        tight_pad = max(12, int(np.ceil(max(0.0, req.feather_sigma) * 4.0)) + 4)
+        tight_roi = _rasterize_stroke_roi(h, w, req.points, req.radius_norm, pad_px=tight_pad)
+        if tight_roi is None:
+            raise HTTPException(status_code=400, detail="No valid stroke points provided")
+        tx0, ty0, tx1, ty1, _, _ = tight_roi
+
+        stroke_span = max(tx1 - tx0, ty1 - ty0)
+        ctx_pad = max(256, stroke_span)
+        roi = _rasterize_stroke_roi(h, w, req.points, req.radius_norm, pad_px=ctx_pad)
+        assert roi is not None
+        x0, y0, x1, y1, roi_mask, _ = roi
+
+        roi_rgb = sess.cleaned_rgb[y0:y1, x0:x1]
+        roi_sigma = sess.detection.local_sigma[y0:y1, x0:x1] if sess.detection.local_sigma is not None else None
+        h_params = HealParams(
+            method=req.method,
+            grain_match=req.grain_match,
+            feather_sigma=req.feather_sigma,
+        )
+        healed_roi, h_stats = healer.heal(
+            roi_rgb,
+            roi_mask,
+            params=h_params,
+            local_sigma=roi_sigma,
+        )
+
+        # Store only the tight stroke bbox diff to keep undo/redo memory tiny
+        ly0, ly1 = ty0 - y0, ty1 - y0
+        lx0, lx1 = tx0 - x0, tx1 - x0
+        before_patch = roi_rgb[ly0:ly1, lx0:lx1].copy()
+        after_patch = healed_roi[ly0:ly1, lx0:lx1].copy()
+
+        sess.cleaned_rgb[y0:y1, x0:x1] = healed_roi
+        _push_post_diff(
+            sess,
+            PostEditDiff(
+                y0=ty0,
+                y1=ty1,
+                x0=tx0,
+                x1=tx1,
+                before_patch=before_patch,
+                after_patch=after_patch,
+                kind="touchup",
+            ),
+        )
+        sess.cleaned_preview_bytes = encode_preview_image(
+            sess.cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
+        )
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        return {
+            "cleaned_url": f"/api/session/{sid}/cleaned?t={int(time.time() * 1000)}",
+            "healer": h_stats.method_used,
+            "lama_patches": h_stats.lama_patches,
+            "telea_patches": h_stats.telea_patches,
+            "can_undo": len(sess.post_undo_stack) > 0,
+            "can_redo": len(sess.post_redo_stack) > 0,
+            "elapsed_ms": elapsed_ms,
+        }
+
+    @app.post("/api/session/{sid}/post-undo")
+    def api_post_undo(sid: str):
+        """Undo the last post-clean Restore or Touch-Up stroke."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None or not sess.post_undo_stack:
+            return {
+                "changed": False,
+                "can_undo": len(sess.post_undo_stack) > 0,
+                "can_redo": len(sess.post_redo_stack) > 0,
+            }
+
+        diff = sess.post_undo_stack.pop()
+        sess.cleaned_rgb[diff.y0 : diff.y1, diff.x0 : diff.x1] = diff.before_patch
+        sess.post_redo_stack.append(diff)
+        sess.cleaned_preview_bytes = encode_preview_image(
+            sess.cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
+        )
+        return {
+            "changed": True,
+            "cleaned_url": f"/api/session/{sid}/cleaned?t={int(time.time() * 1000)}",
+            "can_undo": len(sess.post_undo_stack) > 0,
+            "can_redo": len(sess.post_redo_stack) > 0,
+        }
+
+    @app.post("/api/session/{sid}/post-redo")
+    def api_post_redo(sid: str):
+        """Redo the last undone post-clean Restore or Touch-Up stroke."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None or not sess.post_redo_stack:
+            return {
+                "changed": False,
+                "can_undo": len(sess.post_undo_stack) > 0,
+                "can_redo": len(sess.post_redo_stack) > 0,
+            }
+
+        diff = sess.post_redo_stack.pop()
+        sess.cleaned_rgb[diff.y0 : diff.y1, diff.x0 : diff.x1] = diff.after_patch
+        sess.post_undo_stack.append(diff)
+        sess.cleaned_preview_bytes = encode_preview_image(
+            sess.cleaned_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=94
+        )
+        return {
+            "changed": True,
+            "cleaned_url": f"/api/session/{sid}/cleaned?t={int(time.time() * 1000)}",
+            "can_undo": len(sess.post_undo_stack) > 0,
+            "can_redo": len(sess.post_redo_stack) > 0,
+        }
+
     @app.post("/api/session/{sid}/revert")
     def api_revert(sid: str):
         """Discard the healed result and return cleanly to the original image + mask editor."""
@@ -867,6 +1229,8 @@ def create_app() -> FastAPI:
             sess.heal_job.cancel_event.set()
         sess.cleaned_rgb = None
         sess.cleaned_preview_bytes = None
+        sess.post_undo_stack.clear()
+        sess.post_redo_stack.clear()
         sess.heal_job = HealJobState(state="idle")
         return {"status": "reverted"}
 
@@ -894,16 +1258,7 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="Run Heal before exporting")
 
         stem = Path(sess.filename).stem
-        target_fmt = None
-        target_bits = None
-        if fmt == "tiff16":
-            target_fmt, target_bits = "TIFF", 16
-        elif fmt == "png16":
-            target_fmt, target_bits = "PNG", 16
-        elif fmt == "png":
-            target_fmt, target_bits = "PNG", 8
-        elif fmt == "jpeg":
-            target_fmt, target_bits = "JPEG", 8
+        target_fmt, target_bits = _resolve_export_target(fmt)
 
         raw_out, mime, ext = save_image_bytes(
             sess.image,
@@ -912,12 +1267,66 @@ def create_app() -> FastAPI:
             bit_depth=target_bits,
             jpeg_quality=quality,
         )
-        out_name = f"{stem}_clean{ext}"
+        out_name = f"{stem}_cleaned{ext}"
         return Response(
             content=raw_out,
             media_type=mime,
             headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
         )
+
+    @app.post("/api/session/{sid}/save-local")
+    def api_save_local(sid: str, req: SaveLocalRequest):
+        """Save the cleaned photo directly to a chosen local path (used by native Save As dialog)."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if sess.cleaned_rgb is None:
+            raise HTTPException(status_code=400, detail="Run Heal before exporting")
+        out_raw = (req.path or "").strip()
+        if not out_raw:
+            raise HTTPException(status_code=400, detail="Missing output file path")
+
+        out_path = Path(out_raw).expanduser()
+        _, target_bits = _resolve_export_target(req.fmt)
+        try:
+            saved = save_image(
+                sess.image,
+                out_path,
+                rgb_override=sess.cleaned_rgb,
+                bit_depth=target_bits,
+                jpeg_quality=req.quality,
+                preserve_exiftool=True,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to save image: {exc}")
+
+        return {
+            "status": "saved",
+            "path": str(saved),
+            "filename": saved.name,
+            "bytes": saved.stat().st_size,
+        }
+
+    @app.post("/api/session/{sid}/save-mask-local")
+    def api_save_mask_local(sid: str, req: SaveMaskLocalRequest):
+        """Write full-res binary mask PNG (0/255) directly to disk."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        out_raw = (req.path or "").strip()
+        if not out_raw:
+            raise HTTPException(status_code=400, detail="Missing output file path")
+
+        full_mask, _, _ = _compute_session_mask(sess, req, full_res=True)
+        ok, buf = cv2.imencode(".png", full_mask)
+        if not ok:
+            raise HTTPException(status_code=500, detail="Failed to encode mask")
+        out_p = Path(out_raw).expanduser()
+        if out_p.suffix.lower() != ".png":
+            out_p = out_p.with_suffix(".png")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(buf.tobytes())
+        return {"status": "saved", "path": str(out_p), "filename": out_p.name}
 
     @app.post("/api/session/{sid}/export-mask")
     def api_export_mask(sid: str, req: MaskRequest):

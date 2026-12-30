@@ -98,12 +98,34 @@ def _extract_pillow_meta(raw_bytes: bytes) -> tuple[Optional[bytes], Optional[by
     return icc, exif
 
 
-def _load_tiff_bytes(raw_bytes: bytes, source_path: Optional[Path] = None) -> ImageData:
-    """Load 8-bit or 16-bit TIFF preserving bit depth and ICC profile."""
-    icc, exif = _extract_pillow_meta(raw_bytes)
+def _extract_pillow_meta_path(path: Path) -> tuple[Optional[bytes], Optional[bytes]]:
+    """Lazily extract ICC profile and EXIF from disk without reading the whole file into memory."""
+    icc = None
+    exif = None
+    try:
+        with Image.open(path) as im:
+            icc = im.info.get("icc_profile")
+            exif = im.info.get("exif")
+            if exif is None:
+                exif_obj = im.getexif()
+                if exif_obj:
+                    exif = exif_obj.tobytes()
+    except Exception:
+        pass
+    return icc, exif
+
+
+def _load_tiff_from_source(
+    tif_source,
+    *,
+    icc: Optional[bytes],
+    exif: Optional[bytes],
+    source_path: Optional[Path] = None,
+) -> ImageData:
+    """Load 8-bit or 16-bit TIFF from a file path or BytesIO preserving bit depth and ICC profile."""
     orientation = 1
 
-    with tifffile.TiffFile(io.BytesIO(raw_bytes)) as tif:
+    with tifffile.TiffFile(tif_source) as tif:
         page = tif.pages[0]
         if icc is None and 34675 in page.tags:
             val = page.tags[34675].value
@@ -168,6 +190,12 @@ def _load_tiff_bytes(raw_bytes: bytes, source_path: Optional[Path] = None) -> Im
     )
 
 
+def _load_tiff_bytes(raw_bytes: bytes, source_path: Optional[Path] = None) -> ImageData:
+    """Load 8-bit or 16-bit TIFF from raw bytes preserving bit depth and ICC profile."""
+    icc, exif = _extract_pillow_meta(raw_bytes)
+    return _load_tiff_from_source(io.BytesIO(raw_bytes), icc=icc, exif=exif, source_path=source_path)
+
+
 def load_image_bytes(raw_bytes: bytes, filename: str = "image.png", source_path: Optional[Path] = None) -> ImageData:
     """Load an image from raw bytes (TIFF, PNG, JPEG, WEBP)."""
     ext = Path(filename).suffix.lower()
@@ -219,8 +247,11 @@ def load_image_bytes(raw_bytes: bytes, filename: str = "image.png", source_path:
 
 
 def load_image(path: Path | str) -> ImageData:
-    """Load an image file from disk."""
+    """Load an image file from disk (TIFFs stream directly without buffering raw bytes)."""
     p = Path(path)
+    if p.suffix.lower() in TIFF_EXTS:
+        icc, exif = _extract_pillow_meta_path(p)
+        return _load_tiff_from_source(str(p), icc=icc, exif=exif, source_path=p)
     return load_image_bytes(p.read_bytes(), filename=p.name, source_path=p)
 
 
