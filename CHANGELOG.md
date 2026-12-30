@@ -2,6 +2,17 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.4.1] - 2026-12-30
+
+### Fixed
+- **Windows In-App Self-Updater Silent Exit (`updater.py`):** Removed the mutually exclusive `DETACHED_PROCESS` flag combined with `CREATE_NO_WINDOW` (which caused `powershell.exe` to exit immediately with code `0` without running `apply_update.ps1`). Now uses `_windows_updater_creationflags()` (`CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`) with `stdin/stdout/stderr=subprocess.DEVNULL` and the full Windows PowerShell 5.1 path, quotes Inno Setup `/DIR=""$AppDir""` safely for paths with spaces, adds `/LOG=""$InnoLog""` (cleaned up on exit code `0`), retries `Log()` writes while `Girgir.exe` releases `girgir.log`, and increases the post-exit settle delay from `600 ms` to `1200 ms` for WebView2 DLLs.
+- **Linux CI Compatibility (`tests/test_pipeline.py`):** Switched `parse_file_type` import from Windows-only `webview.platforms.winforms` to cross-platform `webview.util`.
+
+### Tests
+- Updated `test_self_updater_asset_selection_validation_and_script` for quoted `/DIR` and `/LOG`, and added `test_windows_updater_launch_flags_and_script_execution` verifying both launch flags and real PowerShell execution on Windows (32 tests total).
+
+---
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

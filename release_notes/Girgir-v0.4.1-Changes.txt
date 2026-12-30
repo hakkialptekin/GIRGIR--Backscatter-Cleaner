@@ -1,0 +1,12 @@
+Girgir v0.4.1 - 2026-12-30
+===========================
+
+Note for v0.3.3 / v0.4.0 users:
+Because v0.3.3 and v0.4.0 contain the self-updater launch bug fixed below, please install v0.4.1 once manually using Girgir-Setup.exe. Future 1-click "Update Now / Simdi Guncelle" updates will then work automatically.
+
+Fixed:
+- Windows In-App Self-Updater Silent Exit (updater.py): Removed the mutually exclusive DETACHED_PROCESS flag combined with CREATE_NO_WINDOW that caused powershell.exe to exit 0 immediately without executing apply_update.ps1. Now launches Windows PowerShell 5.1 with CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, DEVNULL stdio, properly quoted Inno Setup /DIR and /LOG flags, retrying log writes, and a 1.2s post-exit settle delay for WebView2 DLL release.
+- Linux CI Compatibility (tests/test_pipeline.py): Imported parse_file_type from cross-platform webview.util instead of Windows-only webview.platforms.winforms.
+
+Tests:
+- Updated self-updater script assertions and added test_windows_updater_launch_flags_and_script_execution (32 tests total).

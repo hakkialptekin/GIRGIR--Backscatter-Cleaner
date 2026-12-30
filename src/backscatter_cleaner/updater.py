@@ -187,6 +187,25 @@ def download_update_artifact(
         raise
 
 
+def _windows_updater_creationflags() -> int:
+    """Return Win32 Popen creationflags safe for headless PowerShell.
+
+    IMPORTANT: Do NOT combine CREATE_NO_WINDOW with DETACHED_PROCESS on Windows;
+    they are mutually exclusive and cause powershell.exe to exit 0 immediately
+    without executing the script.
+    """
+    if sys.platform != "win32":
+        return 0
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def _resolve_windows_powershell() -> str:
+    """Return full path to Windows PowerShell 5.1 when available."""
+    sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    candidate = sys_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(candidate) if candidate.exists() else "powershell.exe"
+
+
 def build_windows_updater_script(
     *,
     parent_pid: int,
@@ -203,6 +222,7 @@ def build_windows_updater_script(
 
     if kind == "installer":
         apply_block = f"""
+    $InnoLog = Join-Path (Split-Path -Parent $ArtifactPath) 'inno_update.log'
     Log "Running silent in-place installer: $ArtifactPath -> $AppDir"
     $argsList = @(
         '/VERYSILENT',
@@ -211,12 +231,14 @@ def build_windows_updater_script(
         '/CLOSEAPPLICATIONS',
         '/FORCECLOSEAPPLICATIONS',
         '/SP-',
-        "/DIR=$AppDir"
+        "/DIR=\"\"$AppDir\"\"",
+        "/LOG=\"\"$InnoLog\"\""
     )
     $proc = Start-Process -FilePath $ArtifactPath -ArgumentList $argsList -Wait -PassThru
     Log "Installer exit code: $($proc.ExitCode)"
     if ($proc.ExitCode -eq 0) {{
         Remove-Item -LiteralPath $ArtifactPath -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $InnoLog -Force -ErrorAction SilentlyContinue
     }}
 """
     elif kind == "portable_zip":
@@ -244,16 +266,22 @@ $ArtifactPath = {art_q}
 $LogPath = {log_q}
 
 function Log([string]$msg) {{
-    try {{
-        $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-        Add-Content -LiteralPath $LogPath -Value "[$ts] [updater] $msg" -Encoding UTF8
-    }} catch {{}}
+    $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $line = "[$ts] [updater] $msg"
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {{
+        try {{
+            Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8 -ErrorAction Stop
+            return
+        }} catch {{
+            Start-Sleep -Milliseconds 120
+        }}
+    }}
 }}
 
 try {{
     Log "Waiting for PID $ParentPid to exit..."
     Wait-Process -Id $ParentPid -Timeout 25 -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 600
+    Start-Sleep -Milliseconds 1200
 {apply_block}
     $ExePath = Join-Path $AppDir 'Girgir.exe'
     if (Test-Path -LiteralPath $ExePath) {{
@@ -298,17 +326,12 @@ def launch_windows_self_update(
     )
     script_path.write_text(script, encoding="utf-8-sig")
 
-    creationflags = 0
-    if sys.platform == "win32":
-        creationflags = (
-            getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        )
+    creationflags = _windows_updater_creationflags()
+    ps_exe = _resolve_windows_powershell() if sys.platform == "win32" else "powershell.exe"
 
     subprocess.Popen(
         [
-            "powershell.exe",
+            ps_exe,
             "-NoProfile",
             "-NonInteractive",
             "-WindowStyle",
@@ -318,6 +341,9 @@ def launch_windows_self_update(
             "-File",
             str(script_path),
         ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         close_fds=True,
         creationflags=creationflags,
     )

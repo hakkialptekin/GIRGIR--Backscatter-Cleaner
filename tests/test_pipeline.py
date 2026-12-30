@@ -1219,7 +1219,8 @@ def test_self_updater_asset_selection_validation_and_script(tmp_path: Path):
     )
     assert "Hakkı O''Neil" in inst_script
     assert "/VERYSILENT" in inst_script
-    assert "/DIR=$AppDir" in inst_script
+    assert '"/DIR=""$AppDir"""' in inst_script
+    assert '"/LOG=""$InnoLog"""' in inst_script
 
     zip_script = build_windows_updater_script(
         parent_pid=4321,
@@ -1564,4 +1565,67 @@ def test_native_bridge_dialog_filters_and_return_normalization():
     assert bridge.pick_open_photo() == r"C:\Photos\DSC01234.tif"
     assert bridge.pick_save_photo(default_filename="DSC01234_cleaned.tif", fmt="tiff16") == r"C:\Photos\DSC01234.tif"
     assert len(fw.calls) == 2
+
+
+def test_windows_updater_launch_flags_and_script_execution(tmp_path: Path, monkeypatch):
+    import subprocess
+    import sys
+
+    from backscatter_cleaner import updater
+
+    flags = updater._windows_updater_creationflags()
+    if sys.platform == "win32":
+        assert flags & subprocess.CREATE_NO_WINDOW
+        assert flags & subprocess.CREATE_NEW_PROCESS_GROUP
+        # CREATE_NO_WINDOW | DETACHED_PROCESS causes powershell.exe to exit 0 silently without running.
+        assert not (flags & subprocess.DETACHED_PROCESS)
+    else:
+        assert flags == 0
+
+    captured: dict = {}
+
+    def _fake_popen(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["kwargs"] = kwargs
+        return None
+
+    monkeypatch.setattr(updater, "get_data_root", lambda: tmp_path)
+    monkeypatch.setattr(updater.subprocess, "Popen", _fake_popen)
+    updater.launch_windows_self_update(
+        artifact_path=tmp_path / "Girgir-Setup-0.4.1.exe",
+        kind="installer",
+        app_dir=tmp_path / "app",
+    )
+    assert captured["kwargs"]["stdin"] is subprocess.DEVNULL
+    assert captured["kwargs"]["stdout"] is subprocess.DEVNULL
+    assert captured["kwargs"]["stderr"] is subprocess.DEVNULL
+    assert captured["kwargs"]["close_fds"] is True
+    assert captured["kwargs"]["creationflags"] == flags
+
+    if sys.platform == "win32":
+        monkeypatch.undo()
+        marker = tmp_path / "ps_ran.txt"
+        script = tmp_path / "check_ps.ps1"
+        script.write_text(f"Set-Content -LiteralPath '{marker}' -Value 'OK' -Encoding UTF8\n", encoding="utf-8-sig")
+        proc = subprocess.Popen(
+            [
+                updater._resolve_windows_powershell(),
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=flags,
+        )
+        assert proc.wait(timeout=15) == 0
+        assert marker.exists()
+        assert "OK" in marker.read_text(encoding="utf-8-sig")
 
