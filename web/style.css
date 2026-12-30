@@ -1085,6 +1085,22 @@ details[open] > .lr-sec-head .sec-title::before {
   width: 560px;
 }
 
+.modal-dialog-layer {
+  z-index: 80;
+}
+
+.modal-compact {
+  width: 420px;
+}
+
+.dialog-msg {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-line;
+}
+
 /* External Before / After Pair Drop Cards */
 .pair-grid {
   display: grid;

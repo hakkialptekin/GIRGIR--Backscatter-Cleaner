@@ -1,0 +1,13 @@
+Girgir v0.2.0
+==============
+
+Changes:
+- Initial packaged Windows release (Girgir-Setup.exe & portable ZIP).
+- Console-free desktop launcher.
+- Turkish default interface with English toggle (TR | EN).
+- Built-in auto-update checker.
+- Classical 3-scale local-median backscatter detector.
+- Pick Spot Eyedropper (I).
+- Hybrid Fast AI healing (lama_fp32.onnx + Telea).
+- 16-bit TIFF + ICC profile preservation.
+- Opt-in EXIF-scrubbed training donations and in-app feedback.

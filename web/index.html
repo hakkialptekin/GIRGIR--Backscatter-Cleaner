@@ -771,7 +771,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.3.1</span>
+              <span id="about-version-pill" class="version-pill">v0.3.2</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -808,7 +808,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.3.1</span>
+            <span id="about-version" class="about-meta-val">v0.3.2</span>
           </div>
         </div>
 
@@ -848,6 +848,23 @@
           <button id="btn-about-feedback" class="btn btn-ghost" type="button" data-i18n="btn_feedback">Geri Bildirim</button>
         </div>
         <button id="btn-about-ok" class="btn btn-primary" type="button" data-i18n="btn_close">Kapat</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable In-App Alert / Confirm Dialog -->
+  <div id="app-dialog-modal" class="modal-backdrop modal-dialog-layer hidden" role="alertdialog" aria-modal="true" aria-labelledby="app-dialog-title" aria-describedby="app-dialog-msg">
+    <div class="modal-card modal-compact">
+      <div class="modal-head">
+        <div class="brand">
+          <img src="/static/favicon.png?v=2" alt="" class="brand-icon" onerror="this.style.display='none'" />
+          <h3 id="app-dialog-title">Gırgır</h3>
+        </div>
+      </div>
+      <p id="app-dialog-msg" class="dialog-msg"></p>
+      <div class="modal-actions">
+        <button id="btn-app-dialog-cancel" class="btn btn-subtle hidden" type="button" data-i18n="btn_cancel">İptal</button>
+        <button id="btn-app-dialog-ok" class="btn btn-primary" type="button" data-i18n="btn_ok">Tamam</button>
       </div>
     </div>
   </div>

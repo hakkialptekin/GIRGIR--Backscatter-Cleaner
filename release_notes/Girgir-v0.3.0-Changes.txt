@@ -1,0 +1,24 @@
+Girgir v0.3.0 - 2026-12-30
+===========================
+
+Added:
+- Bundled one-click Auto-Protect Subject (S) using u2netp.onnx (~4.4 MiB, Apache-2.0) to pre-fill an editable green Protect mask over marine animals and divers (includes 2%-98% white-balance pre-stretch and empty-water guard).
+- Anonymous vs. credited donations, 3-axis structured labels (scene_type, water_type, backscatter_type), 1-click tricky_elements chips, only_backscatter_removed for external pairs, and the in-app Thanks tab.
+- Inline numeric brush-size input (4-300 px), rewritten TR/EN README, and localized Turkish progress/error UI strings.
+- Native Pillow support for AVIF (Pillow>=11.3.0), BMP, JPEG 2000 (.jp2/.j2k), and JPEG aliases (.jpe/.jfif).
+- THIRD_PARTY_LICENSES.md with Apache-2.0 notices for u2netp.onnx and lama_fp32.onnx (bundled in release builds).
+- scripts/eval_release.py comparison tooling and versioned portable ZIP filenames (Girgir-v<ver>-Windows-Portable.zip).
+
+Changed & Improved:
+- Upgraded classical detector (shadow-lifted sqrt median, 2-pass dense-snow recovery, Red-channel SNR fusion, auto-calibrated strobe tint, Hessian ridge penalty, dark-rim dipole dampening, 360-degree foreground-appendage suppression, faster luma/saturation).
+- Improved mask geometry & telemetry (rotation-invariant eccentricity and convex-hull solidity filtering, radius-proportional 3-tier halos, half-res large-tier dilation, accurate spot_count recounting after protect_mask subtraction).
+- Accelerated healing (tight bounding-box Telea, tight-bbox grain matching and feather blending, cached structuring elements, greedy LaMa 512x512 tile clustering, smooth-water fast Telea routing, ORT CPU thread tuning, async LaMa warmup).
+- Improved eyedropper (sparse candidate evaluation, squared color/cosine checks, gradient-invariant bounds, negative_samples exclusion, rotation-invariant shape checks).
+- Excluded u2netp ONNX files from backscatter detector discovery in updater.py.
+
+Synthetic 24 MP Benchmark (6000x4000):
+- detect_s: 2.191 s (prior contended baseline: 7.596 s)
+- mask_s: 0.428 s (prior contended baseline: 1.013 s)
+- eyedropper_24mp_s: 1.174 s (prior contended baseline: 4.155 s)
+- telea_heal_s: 0.924 s (prior contended baseline: 14.309 s)
+- autoprotect_s: 2.064 s (~215-509 ms at ~1 MP preview)

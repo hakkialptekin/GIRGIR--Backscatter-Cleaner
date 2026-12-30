@@ -83,18 +83,31 @@ jobs:
       - name: Build Girgir-Setup.exe Windows Installer (Inno Setup)
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.1" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.2" }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
           & $iscc "/DAppVersion=$ver" "packaging\GirgirInstaller.iss"
 
-      - name: Create versioned Girgir-Windows-Portable.zip backup
+      - name: Create versioned Girgir-Windows-Portable.zip backup and release notes
         shell: pwsh
         run: |
-          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.1" }
+          $ver = if ("${{ github.ref_name }}" -match '^v(.+)$') { $Matches[1] } else { "0.3.2" }
           $zipName = "dist/Girgir-v$ver-Windows-Portable.zip"
+          $notesSrc = "release_notes/Girgir-v$ver-Changes.txt"
+          $notesDist = "dist/Girgir-v$ver-Changes.txt"
+          $notesBody = "dist/release-notes.txt"
+          if (Test-Path $notesSrc) {
+            Copy-Item $notesSrc -Destination $notesDist -Force
+            Copy-Item $notesSrc -Destination $notesBody -Force
+            Copy-Item $notesSrc -Destination "dist/Girgir/CHANGES.txt" -Force
+          } else {
+            $fallback = "Girgir v$ver`r`n`r`nSee CHANGELOG.md for full details of changes in this release."
+            Set-Content -Path $notesDist -Value $fallback -Encoding UTF8
+            Set-Content -Path $notesBody -Value $fallback -Encoding UTF8
+            Set-Content -Path "dist/Girgir/CHANGES.txt" -Value $fallback -Encoding UTF8
+          }
           Copy-Item "README.md" -Destination "dist/Girgir/OKU_BENI_README.md"
           Copy-Item "LICENSE" -Destination "dist/Girgir/LICENSE"
           Copy-Item "THIRD_PARTY_LICENSES.md" -Destination "dist/Girgir/THIRD_PARTY_LICENSES.md"
@@ -107,12 +120,15 @@ jobs:
           path: |
             dist/Girgir-Setup.exe
             dist/Girgir-v*-Windows-Portable.zip
+            dist/Girgir-v*-Changes.txt
 
-      - name: Attach Installer & Portable ZIP to GitHub Release (on v* tag)
+      - name: Attach Installer, Portable ZIP & Change Notes to GitHub Release (on v* tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: dist/release-notes.txt
           generate_release_notes: true
           files: |
             dist/Girgir-Setup.exe
             dist/Girgir-v*-Windows-Portable.zip
+            dist/Girgir-v*-Changes.txt

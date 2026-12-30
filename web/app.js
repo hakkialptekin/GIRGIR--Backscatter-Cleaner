@@ -117,6 +117,73 @@
     }
   }
 
+  // ---------- Reusable In-App Alert / Confirm Dialog ----------
+  let _dialogResolve = null;
+
+  function _closeAppDialog(result) {
+    const modal = $("app-dialog-modal");
+    modal.classList.add("hidden");
+    const resolve = _dialogResolve;
+    _dialogResolve = null;
+    if (resolve) resolve(result);
+  }
+
+  function _showAppDialog({ title, message, isConfirm = false, okLabel, cancelLabel }) {
+    if (_dialogResolve) {
+      _closeAppDialog(false);
+    }
+    const modal = $("app-dialog-modal");
+    const titleEl = $("app-dialog-title");
+    const msgEl = $("app-dialog-msg");
+    const okBtn = $("btn-app-dialog-ok");
+    const cancelBtn = $("btn-app-dialog-cancel");
+
+    titleEl.textContent = title || "Gırgır";
+    msgEl.textContent = message || "";
+    okBtn.textContent = okLabel || t("btn_ok");
+    cancelBtn.textContent = cancelLabel || t("btn_cancel");
+    cancelBtn.classList.toggle("hidden", !isConfirm);
+    modal.classList.remove("hidden");
+
+    setTimeout(() => (isConfirm ? cancelBtn : okBtn).focus(), 0);
+
+    return new Promise((resolve) => {
+      _dialogResolve = resolve;
+    });
+  }
+
+  function showAppAlert(message, { title } = {}) {
+    return _showAppDialog({
+      title: title || t("dialog_err_title"),
+      message,
+      isConfirm: false,
+      okLabel: t("btn_ok"),
+    });
+  }
+
+  function showAppConfirm(message, { title, okLabel, cancelLabel } = {}) {
+    return _showAppDialog({
+      title: title || t("dialog_warn_title"),
+      message,
+      isConfirm: true,
+      okLabel: okLabel || t("btn_ok"),
+      cancelLabel: cancelLabel || t("btn_cancel"),
+    });
+  }
+
+  $("btn-app-dialog-ok").addEventListener("click", () => _closeAppDialog(true));
+  $("btn-app-dialog-cancel").addEventListener("click", () => _closeAppDialog(false));
+  $("app-dialog-modal").addEventListener("click", (e) => {
+    if (e.target === $("app-dialog-modal")) _closeAppDialog(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("app-dialog-modal").classList.contains("hidden")) {
+      e.preventDefault();
+      e.stopPropagation();
+      _closeAppDialog(false);
+    }
+  }, true);
+
   // ---------- Language Switching ----------
   $("lang-tr").addEventListener("click", () => window.I18N.setLang("tr"));
   $("lang-en").addEventListener("click", () => window.I18N.setLang("en"));
@@ -415,7 +482,7 @@
       await requestMaskUpdate();
       setStatus(t("status_scanned", { name: data.filename, ms: data.detect_ms }));
     } catch (err) {
-      alert(err.message);
+      await showAppAlert(err.message);
       setStatus(formatErr(err.message));
     } finally {
       setBusy(false);
@@ -550,7 +617,10 @@
     if (!state.sessionId) return;
 
     if (state.lastCoveragePct >= 15.0) {
-      const ok = confirm(t("confirm_huge_mask", { pct: state.lastCoveragePct.toFixed(1) }));
+      const ok = await showAppConfirm(
+        t("confirm_huge_mask", { pct: state.lastCoveragePct.toFixed(1) }),
+        { title: t("dialog_warn_title"), okLabel: t("btn_continue") }
+      );
       if (!ok) {
         setViewMode("mask");
         return;
@@ -623,7 +693,7 @@
           } else if (st.state === "error") {
             setBusy(false);
             const errMsg = st.error || t("err_heal_failed");
-            alert(errMsg);
+            showAppAlert(errMsg);
             setStatus(formatErr(errMsg));
           }
         } catch (err) {
@@ -633,7 +703,7 @@
     } catch (err) {
       stopHealPolling();
       setBusy(false);
-      alert(err.message);
+      await showAppAlert(err.message);
       setStatus(formatErr(err.message));
     }
   });
@@ -1972,7 +2042,7 @@
       await requestMaskUpdate();
       setStatus(t("status_redetected", { det: data.detector, ms: data.detect_ms }));
     } catch (err) {
-      alert(err.message);
+      await showAppAlert(err.message);
     } finally {
       setBusy(false);
     }
@@ -1981,6 +2051,9 @@
   // ---------- Keyboard Shortcuts ----------
   window.addEventListener("keydown", (e) => {
     if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.target.tagName === "TEXTAREA") return;
+    if (!$("app-dialog-modal").classList.contains("hidden")) {
+      return;
+    }
     if (
       !$("welcome-consent-modal").classList.contains("hidden") ||
       !$("feedback-modal").classList.contains("hidden") ||

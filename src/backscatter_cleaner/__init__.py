@@ -1,3 +1,3 @@
 """DIY Backscatter Cleaner — modular underwater backscatter detection & healing."""
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"

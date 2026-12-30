@@ -2,6 +2,14 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.3.2] - 2026-12-30
+
+### Changed & Fixed
+- **In-App Modal Dialogs (No More `127.0.0.1:8765 says`):** Replaced all 5 native browser `alert()` / `confirm()` popups in `web/app.js` with a styled, darkroom-themed in-app modal (`#app-dialog-modal` in `web/index.html`, `web/style.css`, `web/i18n.js`) with localized TR/EN titles and buttons (`Tamam`/`OK`, `İptal`/`Cancel`, `Yine de Devam Et`/`Continue Anyway`), safe default focus, backdrop click, and `Escape` handling.
+- **Per-Version Release Notes Text Files:** Added plain-text release notes under `release_notes/` (`Girgir-v<ver>-Changes.txt`) and updated `.github/workflows/release.yml` to attach the version's `.txt` notes file to every GitHub Release (and include `CHANGES.txt` in the portable ZIP).
+
+---
+
 ## [0.3.1] - 2026-12-30
 
 ### Changed & Added
