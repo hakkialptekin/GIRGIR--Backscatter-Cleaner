@@ -2063,6 +2063,206 @@ def test_protect_mask_invert_targets_subject_only():
     assert float(np.mean(np.abs(healed_all[115:126, 215:226] - img[115:126, 215:226]))) > 0.20
 
 
+def test_auto_protect_async_job_endpoints():
+    """Verify non-blocking /auto-protect/start, /status, and /result endpoints."""
+    import time
+
+    h, w = 320, 448
+    scene = np.full((h, w, 3), [0.05, 0.24, 0.30], dtype=np.float32)
+    cv2.ellipse(scene, (224, 165), (78, 48), 0, 0, 360, (0.90, 0.78, 0.52), -1)
+    img8 = np.round(scene * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    client = TestClient(create_app())
+    sid = client.post(
+        "/api/upload",
+        files={"file": ("async_prot.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Result must return 404 before any job completes
+    assert client.get(f"/api/session/{sid}/auto-protect/result").status_code == 404
+
+    r_start = client.post(
+        f"/api/session/{sid}/auto-protect/start",
+        json={"threshold": 0.5, "dilate_px": 2},
+    )
+    assert r_start.status_code == 200
+    assert r_start.json()["status"] in ("started", "running")
+
+    # Poll until finished
+    status_body = None
+    for _ in range(150):
+        r_st = client.get(f"/api/session/{sid}/auto-protect/status")
+        assert r_st.status_code == 200
+        status_body = r_st.json()
+        if status_body["state"] in ("done", "error"):
+            break
+        time.sleep(0.1)
+
+    assert status_body is not None and status_body["state"] == "done", f"Unexpected job state: {status_body}"
+    assert status_body["result_url"] and "/auto-protect/result" in status_body["result_url"]
+    assert status_body["coverage_pct"] > 5.0
+
+    r_res = client.get(status_body["result_url"])
+    assert r_res.status_code == 200
+    assert r_res.headers["content-type"] == "image/png"
+    assert float(r_res.headers["x-subject-coverage-pct"]) > 5.0
+    assert float(r_res.headers["x-protect-ms"]) >= 0.0
+    with Image.open(io.BytesIO(r_res.content)) as im:
+        assert im.mode == "RGBA"
+        assert im.size == (w, h)
+
+
+def test_multipass_donation_buffers_iterations_and_clears_on_new_photo(monkeypatch):
+    """Verify multi-pass cleaning buffers every pass mask + result and clears on new photo/revert."""
+    import base64
+    import backscatter_cleaner.server as srv_mod
+    from backscatter_cleaner.donate import _encode_multipart
+
+    h, w = 240, 320
+    scene = np.full((h, w, 3), [0.05, 0.22, 0.32], dtype=np.float32)
+    cv2.circle(scene, (80, 120), 6, (0.92, 0.94, 0.96), -1)   # spot 1 (left)
+    cv2.circle(scene, (220, 120), 6, (0.92, 0.94, 0.96), -1)  # spot 2 (right)
+    img8 = np.round(scene * 255.0).astype(np.uint8)
+    ok, png_buf = cv2.imencode(".png", cv2.cvtColor(img8, cv2.COLOR_RGB2BGR))
+    assert ok
+
+    # Build owner EXIF to verify anonymous stripping on intermediate pass_01_after.jpg
+    src_exif = Image.Exif()
+    src_exif[ExifBase.Artist] = "Test Diver"
+    src_exif[ExifBase.Make] = "Sony"
+    jpg_buf = io.BytesIO()
+    Image.fromarray(img8, mode="RGB").save(jpg_buf, format="JPEG", quality=95, exif=src_exif.tobytes())
+
+    def _b64_mask(mask_arr: np.ndarray) -> str:
+        ok_m, m_png = cv2.imencode(".png", mask_arr)
+        assert ok_m
+        return "data:image/png;base64," + base64.b64encode(m_png.tobytes()).decode("ascii")
+
+    protect_right = np.zeros((h, w), dtype=np.uint8)
+    protect_right[:, 160:] = 255
+    protect_left = 255 - protect_right
+
+    app = create_app()
+    client = TestClient(app)
+    sid1 = client.post(
+        "/api/upload",
+        files={"file": ("multi.jpg", io.BytesIO(jpg_buf.getvalue()), "image/jpeg")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+
+    # Pass 1: protect right side, heal left spot only
+    r_h1 = client.post(
+        f"/api/session/{sid1}/heal",
+        json={
+            "sensitivity": 0.55,
+            "halo_px": 2,
+            "method": "telea",
+            "protect_mask_b64": _b64_mask(protect_right),
+        },
+    )
+    assert r_h1.status_code == 200
+
+    # Commit Pass 1 -> enters Pass 2
+    r_cp = client.post(f"/api/session/{sid1}/commit-pass?detector=classical")
+    assert r_cp.status_code == 200
+    assert r_cp.json()["pass_count"] == 2
+
+    # Heal then revert Pass 2 to verify revert drops current_pass_iteration cleanly
+    assert client.post(
+        f"/api/session/{sid1}/heal",
+        json={"sensitivity": 0.55, "halo_px": 2, "method": "telea", "protect_mask_b64": _b64_mask(protect_left)},
+    ).status_code == 200
+    assert client.post(f"/api/session/{sid1}/revert").status_code == 200
+
+    # Heal Pass 2 for real: protect left side (clean water), heal right spot only
+    r_h2 = client.post(
+        f"/api/session/{sid1}/heal",
+        json={
+            "sensitivity": 0.55,
+            "halo_px": 2,
+            "method": "telea",
+            "protect_mask_b64": _b64_mask(protect_left),
+        },
+    )
+    assert r_h2.status_code == 200
+
+    # Capture uploaded DonationBundle
+    monkeypatch.setenv("BACKSCATTER_DONATE_URL", "https://collector.example/upload")
+    captured = []
+    monkeypatch.setattr(
+        srv_mod,
+        "upload_donation_bundle",
+        lambda b, url: (captured.append(b) or {"status": "accepted"}),
+    )
+
+    r_don = client.post(
+        f"/api/session/{sid1}/donate",
+        json={
+            "consent_accepted": True,
+            "include_after": True,
+            "anonymous": True,
+            "mode": "upload",
+        },
+    )
+    assert r_don.status_code == 200
+    assert r_don.json()["pass_count"] == 2
+    assert len(captured) == 1
+    bundle = captured[0]
+
+    assert bundle.meta["labels"]["pass_count"] == 2
+    assert bundle.meta["labels"]["cumulative_mask"] is True
+    assert len(bundle.meta["iterations"]) == 2
+    assert set(bundle.extra_files.keys()) == {"pass_01_mask.png", "pass_01_after.jpg", "pass_02_mask.png"}
+
+    # Verify per-pass masks isolate each side and cumulative mask.png is their union
+    cum_m = cv2.imdecode(np.frombuffer(bundle.mask_png, np.uint8), cv2.IMREAD_GRAYSCALE)
+    p1_m = cv2.imdecode(np.frombuffer(bundle.extra_files["pass_01_mask.png"][1], np.uint8), cv2.IMREAD_GRAYSCALE)
+    p2_m = cv2.imdecode(np.frombuffer(bundle.extra_files["pass_02_mask.png"][1], np.uint8), cv2.IMREAD_GRAYSCALE)
+    assert p1_m[120, 80] == 255 and p1_m[120, 220] == 0
+    assert p2_m[120, 220] == 255 and p2_m[120, 80] == 0
+    assert np.array_equal(cum_m, cv2.bitwise_or(p1_m, p2_m))
+
+    # Anonymous mode MUST strip all EXIF from intermediate pass_01_after.jpg as well
+    with Image.open(io.BytesIO(bundle.extra_files["pass_01_after.jpg"][1])) as im_p1:
+        assert len(im_p1.getexif()) == 0
+        assert "icc_profile" not in im_p1.info
+
+    # Verify zip packaging and multipart encoder include extra per-pass files
+    with zipfile.ZipFile(io.BytesIO(bundle.to_zip_bytes()), "r") as zf:
+        znames = set(zf.namelist())
+        assert {"before.jpg", "mask.png", "after.jpg", "meta.json", "pass_01_mask.png", "pass_01_after.jpg", "pass_02_mask.png"} <= znames
+
+    mp_files = [
+        ("before", "before.jpg", "image/jpeg", bundle.before_jpg),
+        ("mask", "mask.png", "image/png", bundle.mask_png),
+        ("after", "after.jpg", "image/jpeg", bundle.after_jpg),
+    ] + [(Path(fn).stem, fn, ct, raw) for fn, (ct, raw) in bundle.extra_files.items()]
+    payload, _ = _encode_multipart({"meta": json.dumps(bundle.meta)}, mp_files)
+    for fn in (b"pass_01_mask.png", b"pass_01_after.jpg", b"pass_02_mask.png"):
+        assert fn in payload
+
+    # Opening a new photo MUST clear the previous photo's session and iteration buffer
+    sid2 = client.post(
+        "/api/upload",
+        files={"file": ("next.png", io.BytesIO(png_buf.tobytes()), "image/png")},
+        data={"detector": "classical"},
+    ).json()["session_id"]
+    assert sid2 != sid1
+    assert client.get(f"/api/session/{sid1}/original").status_code == 404
+
+    r_don2 = client.post(
+        f"/api/session/{sid2}/donate",
+        json={"consent_accepted": True, "anonymous": True, "mode": "upload"},
+    )
+    assert r_don2.status_code == 200
+    assert r_don2.json()["pass_count"] == 1
+    assert captured[1].meta["labels"]["pass_count"] == 1
+    assert captured[1].extra_files == {}
+
+
 
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import io
 import json
@@ -10,6 +11,7 @@ import sys
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -25,7 +27,10 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .detector import BaseDetector, ClassicalBackscatterDetector, DetectionResult, OnnxBackscatterDetector
 from .donate import (
+    DONATE_MAX_DIM,
+    MAX_BUFFERED_PASSES,
     DonationBundle,
+    DonationIteration,
     build_donation_bundle,
     build_external_pair_bundle,
     extract_owner_display_name,
@@ -228,6 +233,17 @@ class ClientLifecycle:
 
 
 @dataclass
+class AutoProtectJobState:
+    state: str = "idle"  # idle | running | done | error
+    stage: str = ""
+    started_at: float = 0.0
+    png_bytes: Optional[bytes] = None
+    coverage_pct: float = 0.0
+    elapsed_ms: float = 0.0
+    error: Optional[str] = None
+
+
+@dataclass
 class HealJobState:
     state: str = "idle"  # idle | running | done | cancelled | error
     stage: str = ""
@@ -276,7 +292,41 @@ class PhotoSession:
     post_undo_stack: list[PostEditDiff] = field(default_factory=list)
     post_redo_stack: list[PostEditDiff] = field(default_factory=list)
     heal_job: HealJobState = field(default_factory=HealJobState)
+    auto_protect_job: AutoProtectJobState = field(default_factory=AutoProtectJobState)
+    pass_history: list[DonationIteration] = field(default_factory=list)
+    current_pass_iteration: Optional[DonationIteration] = None
     created_at: float = field(default_factory=time.time)
+
+    def clear_iteration_buffer(self) -> None:
+        """Delete all buffered multi-pass masks and intermediate results."""
+        self.pass_history.clear()
+        self.current_pass_iteration = None
+        self.last_full_mask = None
+
+
+def _compact_for_buffer(rgb_f32: np.ndarray, max_dim: int = DONATE_MAX_DIM) -> np.ndarray:
+    """Downscale float32 RGB image to <= max_dim uint8 RGB for compact in-memory pass buffering."""
+    h, w = rgb_f32.shape[:2]
+    arr = np.clip(rgb_f32, 0.0, 1.0)
+    if max(h, w) > max_dim:
+        scale = max_dim / float(max(h, w))
+        nw = max(1, int(round(w * scale)))
+        nh = max(1, int(round(h * scale)))
+        arr = cv2.resize(arr, (nw, nh), interpolation=cv2.INTER_AREA)
+    return np.round(np.clip(arr, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def _compact_mask_for_buffer(mask_u8: np.ndarray, max_dim: int = DONATE_MAX_DIM) -> np.ndarray:
+    """Downscale binary mask to <= max_dim uint8 (0/255) for compact in-memory pass buffering."""
+    h, w = mask_u8.shape[:2]
+    if max(h, w) > max_dim:
+        scale = max_dim / float(max(h, w))
+        nw = max(1, int(round(w * scale)))
+        nh = max(1, int(round(h * scale)))
+        resized = cv2.resize(mask_u8, (nw, nh), interpolation=cv2.INTER_NEAREST)
+    else:
+        resized = mask_u8
+    return (resized > 127).astype(np.uint8) * 255
 
 
 def _active_input_rgb(sess: PhotoSession) -> np.ndarray:
@@ -622,9 +672,27 @@ def _compute_session_mask(
 
 
 def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
-    app = FastAPI(title="Gırgır — Underwater Backscatter Studio", version=__version__)
-
     sessions: dict[str, PhotoSession] = {}
+
+    def clear_all_session_buffers() -> None:
+        for s in list(sessions.values()):
+            s.clear_iteration_buffer()
+        sessions.clear()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            clear_all_session_buffers()
+
+    atexit.register(clear_all_session_buffers)
+    app = FastAPI(
+        title="Gırgır — Underwater Backscatter Studio",
+        version=__version__,
+        lifespan=_lifespan,
+    )
+    app.state.clear_session_buffers = clear_all_session_buffers
     detectors_cache: dict[str, BaseDetector] = {"classical": ClassicalBackscatterDetector()}
     healer = BackscatterHealer(DEFAULT_LAMA_PATH)
     subject_protector = SubjectProtector()
@@ -643,7 +711,10 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         with download_lock:
             if download_state["downloading"]:
                 return True
-        return any(s.heal_job.state == "running" for s in list(sessions.values()))
+        return any(
+            s.heal_job.state == "running" or s.auto_protect_job.state == "running"
+            for s in list(sessions.values())
+        )
 
     app.state.lifecycle = lifecycle
     app.state.has_active_jobs = has_active_jobs
@@ -696,6 +767,25 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             cancel_event=cancel_event,
         )
         sess.cleaned_rgb = cleaned_rgb
+        sess.current_pass_iteration = DonationIteration(
+            pass_index=sess.pass_count,
+            mask_u8=_compact_mask_for_buffer(full_mask),
+            after_rgb=None,  # Captured lazily on commit-pass or donate so post-clean retouches are included
+            detector_name=sess.detection.detector_name,
+            healer_method=h_stats.method_used,
+            had_brush_edits=bool(req.protect_mask_b64 or req.add_mask_b64),
+            used_eyedropper=bool(req.use_eyedropper and len(sess.samples) > 0),
+            spots_detected=int(m_stats.spot_count),
+            mask_params={
+                "sensitivity": req.sensitivity,
+                "min_spot_area": req.min_spot_area,
+                "max_spot_area": req.max_spot_area,
+                "roundness": req.roundness,
+                "max_bg_brightness": req.max_bg_brightness,
+                "halo_px": req.halo_px,
+                "eyedropper_tolerance": req.eyedropper_tolerance,
+            },
+        )
         sess.post_undo_stack.clear()
         sess.post_redo_stack.clear()
         sess.cleaned_preview_bytes = encode_preview_image(
@@ -744,9 +834,10 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         p_prob, p_bg, p_sig = _build_preview_maps(det_res, pw, ph, scale)
         orig_preview = encode_preview_image(img.rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93)
 
-        while len(sessions) >= 4:
-            oldest = min(sessions.values(), key=lambda s: s.created_at)
-            sessions.pop(oldest.session_id, None)
+        # Clear iteration buffers from previous photo(s) whenever a new photo is opened
+        for old_sess in list(sessions.values()):
+            old_sess.clear_iteration_buffer()
+        sessions.clear()
 
         sid = uuid.uuid4().hex[:12]
         sessions[sid] = PhotoSession(
@@ -766,6 +857,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         )
         if "PYTEST_CURRENT_TEST" not in os.environ:
             healer.warmup_lama_async()
+            subject_protector.warmup_async()
 
         src_path = str(img.source_path) if img.source_path else ""
         src_dir = str(img.source_path.parent) if img.source_path else ""
@@ -1092,6 +1184,21 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             sess.heal_job.cancel_event.set()
 
         t0 = time.perf_counter()
+        # Buffer the completed pass mask + healed result (including any Touch-Up / Restore strokes)
+        pass_rec = sess.current_pass_iteration
+        if pass_rec is None and sess.last_full_mask is not None:
+            pass_rec = DonationIteration(
+                pass_index=sess.pass_count,
+                mask_u8=_compact_mask_for_buffer(sess.last_full_mask),
+                detector_name=sess.detection.detector_name,
+            )
+        if pass_rec is not None:
+            pass_rec.after_rgb = _compact_for_buffer(sess.cleaned_rgb)
+            if len(sess.pass_history) < MAX_BUFFERED_PASSES:
+                sess.pass_history.append(pass_rec)
+        sess.current_pass_iteration = None
+        sess.last_full_mask = None
+
         sess.working_rgb = sess.cleaned_rgb.copy()
         sess.working_preview_bytes = sess.cleaned_preview_bytes or encode_preview_image(
             sess.working_rgb, max_dim=PREVIEW_MAX_DIM, fmt="JPEG", quality=93
@@ -1121,6 +1228,8 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         sess.negative_samples.clear()
         sess.cleaned_rgb = None
         sess.cleaned_preview_bytes = None
+        sess.current_pass_iteration = None
+        sess.last_full_mask = None
         sess.post_undo_stack.clear()
         sess.post_redo_stack.clear()
         sess.heal_job = HealJobState(state="idle")
@@ -1156,6 +1265,94 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             headers={
                 "X-Subject-Coverage-Pct": str(cov),
                 "X-Protect-Ms": str(elapsed_ms),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/api/session/{sid}/auto-protect/start")
+    def api_auto_protect_start(sid: str, req: Optional[AutoProtectRequest] = None):
+        """Start an async subject-protection job so the desktop UI never freezes."""
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if not subject_protector.available:
+            raise HTTPException(status_code=503, detail="Subject protection model is not available")
+        if sess.auto_protect_job.state == "running":
+            return {"status": "running"}
+
+        params = req or AutoProtectRequest()
+        job = AutoProtectJobState(
+            state="running",
+            stage="Detecting subject…",
+            started_at=time.time(),
+        )
+        sess.auto_protect_job = job
+        preview_snapshot = sess.preview_rgb
+
+        def _worker():
+            t0 = time.perf_counter()
+
+            def _stage(label: str) -> None:
+                job.stage = label
+
+            try:
+                mask_u8, cov = subject_protector.predict_mask(
+                    preview_snapshot,
+                    threshold=params.threshold,
+                    dilate_px=params.dilate_px,
+                    stage_cb=_stage,
+                )
+                png_bytes = _mask_to_green_protect_png(mask_u8)
+                job.png_bytes = png_bytes
+                job.coverage_pct = float(cov)
+                job.elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                job.state = "done"
+            except Exception as exc:
+                job.error = str(exc)
+                job.state = "error"
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return {"status": "started"}
+
+    @app.get("/api/session/{sid}/auto-protect/status")
+    def api_auto_protect_status(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        job = sess.auto_protect_job
+        elapsed_s = round(time.time() - job.started_at, 1) if job.started_at else 0.0
+        result_url = (
+            f"/api/session/{sid}/auto-protect/result?t={int(time.time() * 1000)}"
+            if job.state == "done" and job.png_bytes is not None
+            else None
+        )
+        return JSONResponse(
+            {
+                "state": job.state,
+                "stage": job.stage,
+                "elapsed_s": elapsed_s,
+                "coverage_pct": job.coverage_pct,
+                "elapsed_ms": job.elapsed_ms,
+                "result_url": result_url,
+                "error": job.error,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/session/{sid}/auto-protect/result")
+    def api_auto_protect_result(sid: str):
+        sess = sessions.get(sid)
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        job = sess.auto_protect_job
+        if job.state != "done" or job.png_bytes is None:
+            raise HTTPException(status_code=404, detail="Auto-protect result not ready")
+        return Response(
+            content=job.png_bytes,
+            media_type="image/png",
+            headers={
+                "X-Subject-Coverage-Pct": str(job.coverage_pct),
+                "X-Protect-Ms": str(job.elapsed_ms),
                 "Cache-Control": "no-store",
             },
         )
@@ -1449,6 +1646,8 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             sess.heal_job.cancel_event.set()
         sess.cleaned_rgb = None
         sess.cleaned_preview_bytes = None
+        sess.current_pass_iteration = None
+        sess.last_full_mask = None
         sess.post_undo_stack.clear()
         sess.post_redo_stack.clear()
         sess.heal_job = HealJobState(state="idle")
@@ -1622,6 +1821,7 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             "size_kb": round(bundle.total_bytes / 1024.0, 1),
             "resolution": f"{bundle.width}x{bundle.height}",
             "mask_coverage_pct": mask_cov,
+            "pass_count": int(bundle.meta.get("labels", {}).get("pass_count", 1)),
             "tone_shift_detected": tone_shifted,
             "remote": remote_resp,
         }
@@ -1635,8 +1835,6 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
         if not req.consent_accepted:
             raise HTTPException(status_code=400, detail="Explicit training consent is required")
 
-        full_mask, _, _ = _compute_session_mask(sess, req, full_res=True)
-        had_brush = bool(req.protect_mask_b64 or req.add_mask_b64)
         mask_meta = {
             "sensitivity": req.sensitivity,
             "min_spot_area": req.min_spot_area,
@@ -1646,11 +1844,48 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             "halo_px": req.halo_px,
             "eyedropper_tolerance": req.eyedropper_tolerance,
         }
+        iterations: list[DonationIteration] = list(sess.pass_history)
+        had_brush = bool(req.protect_mask_b64 or req.add_mask_b64)
+        used_eye = bool(req.use_eyedropper and len(sess.samples) > 0)
+
+        if sess.current_pass_iteration is not None and sess.cleaned_rgb is not None:
+            cur = sess.current_pass_iteration
+            iterations.append(
+                DonationIteration(
+                    pass_index=cur.pass_index,
+                    mask_u8=cur.mask_u8,
+                    after_rgb=sess.cleaned_rgb,
+                    detector_name=cur.detector_name,
+                    healer_method=cur.healer_method,
+                    had_brush_edits=cur.had_brush_edits,
+                    used_eyedropper=cur.used_eyedropper,
+                    spots_detected=cur.spots_detected,
+                    mask_params=cur.mask_params,
+                )
+            )
+            full_mask = cur.mask_u8
+        else:
+            full_mask, m_stats, _ = _compute_session_mask(sess, req, full_res=True)
+            if not iterations or np.any(full_mask > 127):
+                iterations.append(
+                    DonationIteration(
+                        pass_index=sess.pass_count,
+                        mask_u8=_compact_mask_for_buffer(full_mask),
+                        after_rgb=sess.cleaned_rgb,
+                        detector_name=sess.detection.detector_name,
+                        had_brush_edits=had_brush,
+                        used_eyedropper=used_eye,
+                        spots_detected=int(m_stats.spot_count),
+                        mask_params=mask_meta,
+                    )
+                )
+
+        effective_after = sess.cleaned_rgb if sess.cleaned_rgb is not None else sess.working_rgb
         bundle = build_donation_bundle(
             before_rgb=sess.image.rgb,
             full_mask_u8=full_mask,
-            after_rgb=sess.cleaned_rgb,
-            include_after=req.include_after and sess.cleaned_rgb is not None,
+            after_rgb=effective_after,
+            include_after=req.include_after and effective_after is not None,
             scene_type=req.scene_type,
             water_type=req.water_type,
             backscatter_type=req.backscatter_type,
@@ -1658,12 +1893,13 @@ def create_app(initial_file: Optional[Path | str] = None) -> FastAPI:
             rating=req.rating,
             detector_name=sess.detection.detector_name,
             had_brush_edits=had_brush,
-            used_eyedropper=bool(req.use_eyedropper and len(sess.samples) > 0),
+            used_eyedropper=used_eye,
             mask_params=mask_meta,
             notes=req.notes,
             source_exif_bytes=sess.image.exif_bytes,
             anonymous=req.anonymous,
             contributor_name=req.contributor_name,
+            iterations=iterations,
         )
         return _finalize_donation_response(bundle, req.mode)
 

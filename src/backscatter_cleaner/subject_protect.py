@@ -6,11 +6,10 @@ import os
 import threading
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import cv2
 import numpy as np
-from PIL import Image
 
 from .ort_utils import create_cpu_ort_session, create_ort_session
 from .paths import get_bundled_models_dir, get_models_dir
@@ -68,9 +67,20 @@ def download_subject_model(dest: Optional[Path | str] = None) -> Path:
     return dst
 
 
+def _resize_to_u2netp_input(rgb_f32: np.ndarray) -> np.ndarray:
+    """Resize RGB float32 image to (_INPUT_SIZE, _INPUT_SIZE) clipped to [0, 1]."""
+    arr = np.clip(rgb_f32, 0.0, 1.0).astype(np.float32, copy=False)
+    h, w = arr.shape[:2]
+    if h != _INPUT_SIZE or w != _INPUT_SIZE:
+        interp = cv2.INTER_AREA if (h > _INPUT_SIZE or w > _INPUT_SIZE) else cv2.INTER_LINEAR
+        arr = cv2.resize(arr, (_INPUT_SIZE, _INPUT_SIZE), interpolation=interp)
+        arr = np.clip(arr, 0.0, 1.0)
+    return arr
+
+
 def _preprocess_u2netp(rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarray:
     """Resize RGB float32 [0,1] image to 320x320 ImageNet-normalized NCHW tensor."""
-    arr = np.clip(rgb_f32, 0.0, 1.0)
+    arr = _resize_to_u2netp_input(rgb_f32)
     if wb_stretch:
         out = np.empty_like(arr)
         for c in range(3):
@@ -81,10 +91,7 @@ def _preprocess_u2netp(rgb_f32: np.ndarray, wb_stretch: bool = True) -> np.ndarr
                 out[:, :, c] = arr[:, :, c]
         arr = out
 
-    u8 = np.round(arr * 255.0).astype(np.uint8)
-    im = Image.fromarray(u8, mode="RGB").resize((_INPUT_SIZE, _INPUT_SIZE), Image.Resampling.LANCZOS)
-    x = np.asarray(im, dtype=np.float32)
-    x = x / max(float(x.max()), 1e-6)
+    x = arr / max(float(arr.max()), 1e-6)
     x = (x - _MEAN) / _STD
     return np.ascontiguousarray(np.transpose(x, (2, 0, 1))[None, ...], dtype=np.float32)
 
@@ -98,6 +105,23 @@ class SubjectProtector:
     @property
     def available(self) -> bool:
         return is_subject_model_available(self.model_path)
+
+    def warmup_async(self) -> None:
+        """Warm up the bundled u2netp ONNX session in a background daemon thread."""
+        if not self.available:
+            return
+        key = resolve_subject_model_path(self.model_path).resolve()
+        with _SUBJECT_ENGINE_LOCK:
+            if key in _SUBJECT_ENGINE_CACHE:
+                return
+
+        def _warm() -> None:
+            try:
+                self._get_session_entry()
+            except Exception:
+                pass
+
+        threading.Thread(target=_warm, daemon=True).start()
 
     def _get_session_entry(self) -> tuple[object, str, threading.Lock, Path]:
         path = resolve_subject_model_path(self.model_path)
@@ -150,11 +174,21 @@ class SubjectProtector:
         rgb_f32: np.ndarray,
         wb_stretch: bool = True,
         multi_subject: bool = True,
+        stage_cb: Optional[Callable[[str], None]] = None,
     ) -> np.ndarray:
         """Predict per-pixel foreground subject probability in [0, 1]."""
         h, w = rgb_f32.shape[:2]
+        key_preview = resolve_subject_model_path(self.model_path).resolve()
+        with _SUBJECT_ENGINE_LOCK:
+            is_cached = key_preview in _SUBJECT_ENGINE_CACHE
+        if not is_cached and stage_cb is not None:
+            stage_cb("Loading subject model…")
         sess, provider, run_lock, key = self._get_session_entry()
-        p1_raw = self._run_u2netp_raw(sess, provider, run_lock, key, rgb_f32, wb_stretch=wb_stretch)
+
+        if stage_cb is not None:
+            stage_cb("Detecting subject…")
+        small_rgb = _resize_to_u2netp_input(rgb_f32)
+        p1_raw = self._run_u2netp_raw(sess, provider, run_lock, key, small_rgb, wb_stretch=wb_stretch)
         # Empty-water guard: u2netp outputs sigmoid probs in [0,1]; only rescale
         # upward when a genuine salient subject peak (> 0.35) is present.
         rmax1 = float(np.max(p1_raw))
@@ -167,11 +201,8 @@ class SubjectProtector:
             prim_bin = (prob_small >= 0.40).astype(np.uint8)
             prim_cov = float(np.mean(prim_bin))
             if rmax1 > 0.50 and 0.008 <= prim_cov <= 0.45:
-                small_rgb = cv2.resize(
-                    np.clip(rgb_f32, 0.0, 1.0),
-                    (_INPUT_SIZE, _INPUT_SIZE),
-                    interpolation=cv2.INTER_AREA,
-                )
+                if stage_cb is not None:
+                    stage_cb("Checking background subjects…")
                 small_u8 = np.clip(np.round(small_rgb * 255.0), 0, 255).astype(np.uint8)
                 dil_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
                 prim_dil = cv2.dilate(prim_bin, dil_k)
@@ -214,11 +245,12 @@ class SubjectProtector:
         threshold: float = 0.5,
         dilate_px: int = 2,
         wb_stretch: bool = True,
+        stage_cb: Optional[Callable[[str], None]] = None,
     ) -> tuple[np.ndarray, float]:
         """Return (uint8 binary mask 0/255, coverage_pct)."""
         h, w = rgb_f32.shape[:2]
         thr = float(np.clip(threshold, 0.1, 0.9))
-        prob = self.predict_prob(rgb_f32, wb_stretch=wb_stretch)
+        prob = self.predict_prob(rgb_f32, wb_stretch=wb_stretch, stage_cb=stage_cb)
         mask_u8 = (prob >= thr).astype(np.uint8) * 255
         if dilate_px > 0 and np.any(mask_u8):
             rad = max(1, int(round(float(dilate_px) * max(h, w) / 1000.0)))

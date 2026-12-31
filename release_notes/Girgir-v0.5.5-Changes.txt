@@ -1,0 +1,21 @@
+Girgir v0.5.5 - 2026-12-31
+===========================
+
+Note for v0.4.x / v0.5.x Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- Non-Blocking Auto-Protect Subject: Runs asynchronously in the background without freezing the window (~2.35x faster warm), graying out the photo area with a live "Detecting subject..." status overlay.
+- Multi-Pass Training Data Buffering: Buffers every cleaning pass's mask and intermediate result in memory (cumulative mask + per-pass masks & JPEGs) when sharing for AI training; cleared automatically when opening another photo or closing Girgir.
+- README Scorpionfish Showcase: Added a new macro scorpionfish Before/After comparison and animated wipe GIF side-by-side in README.md.
+
+Changed:
+- Donate Modal Auto-Close & Duplicate Guard: Closes the Donate dialog immediately on submit, shows progress/confirmation in the status bar, and prevents submitting the same finished result multiple times.
+- Updated Help Modal & README (TR/EN): Documented non-blocking Auto-Protect and multi-pass training mask buffering.
+
+macOS Apple Silicon (BETA / Unsigned) Install Note:
+This macOS release is currently in BETA and is not notarized with an Apple Developer ID yet.
+After dragging Girgir.app into Applications, if Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once in Terminal:
+  xattr -cr /Applications/Girgir.app
+(Or allow it in System Settings -> Privacy & Security -> Open Anyway.)
+1-click in-app self-update is Windows-only for now; macOS opens the Releases page for the latest .dmg.

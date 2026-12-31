@@ -669,6 +669,12 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  transition: filter 0.16s ease;
+}
+
+.viewport.is-busy #canvas-stage {
+  filter: grayscale(0.85) brightness(0.62);
+  pointer-events: none;
 }
 
 #main-canvas {
@@ -1240,7 +1246,7 @@ body {
 .busy-overlay {
   position: absolute;
   inset: 0;
-  background: rgba(18, 18, 18, 0.74);
+  background: rgba(18, 18, 18, 0.52);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;

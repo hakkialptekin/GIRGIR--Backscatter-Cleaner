@@ -52,7 +52,7 @@
         <span class="top-action-label" data-i18n="btn_help">Yardım</span>
       </button>
       <button id="btn-open-about" class="top-version-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
-        <span id="top-version-label">v0.5.4</span>
+        <span id="top-version-label">v0.5.5</span>
       </button>
       <div class="top-sep"></div>
       <div class="seg-group lang-switch" role="group" aria-label="Language">
@@ -209,6 +209,7 @@
         <div class="busy-card">
           <div class="spinner"></div>
           <div id="busy-text" data-i18n="busy_default">İşleniyor…</div>
+          <div id="busy-sub" class="muted small hidden"></div>
           <div id="heal-progress-wrap" class="progress-wrap full-width hidden">
             <div class="progress-bar"><div id="heal-progress-fill" class="progress-fill"></div></div>
             <div id="heal-progress-sub" class="muted small">…</div>
@@ -700,6 +701,8 @@
         <input id="donate-notes" type="text" class="lr-select" maxlength="200" data-i18n-placeholder="notes_placeholder" placeholder="ör. çift flaş, yoğun askıda partikül, 16mm geniş açı" />
       </div>
 
+      <div id="donate-multipass-note" class="field-hint hidden"></div>
+
       <label class="checkbox-row">
         <input id="donate-include-after" type="checkbox" checked />
         <span data-i18n-html="chk_include_after_html">Temizlenmiş <code>after.jpg</code> görselini de ekle (temizlendiyse)</span>
@@ -967,7 +970,7 @@
                 <strong data-i18n="help_tool_autoprotect_title">Özneyi Koru (Yapay Zeka)</strong>
                 <span class="help-kbd">S</span>
               </div>
-              <div class="help-tool-desc" data-i18n="help_tool_autoprotect_desc">Yerleşik U²-Net modeliyle hem ön plandaki hem de arka plandaki özneler (ör. kaplumbağa ve dalgıç) üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur.</div>
+              <div class="help-tool-desc" data-i18n="help_tool_autoprotect_desc">Yerleşik U²-Net modeliyle hem ön plandaki hem de arka plandaki özneler (ör. kaplumbağa ve dalgıç) üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur. Arka planda pencereyi dondurmadan çalışır ve tespit sırasında fotoğraf alanını grileştirerek canlı durum gösterir.</div>
             </div>
           </div>
 
@@ -1110,7 +1113,7 @@
             <li data-i18n-html="help_tip_4_html"><b>Doğal su dokusu:</b> Düz mavi suda onarılan noktaların yama gibi görünmemesi için <b>ISO Gren Eşleştirme</b> ayarını %60–80 aralığında tutun.</li>
             <li data-i18n-html="help_tip_5_html"><b>Baştan başlamayın:</b> Sonucun %98'i iyiyse Maskeye Dön yerine <b>Leke Bul (V)</b> ile gözden kaçanları yakalayıp doğrudan Sonrası veya Yan Yana görünümünde <b>Leke Düzelt (T)</b> ve <b>Orijinali Geri Getir (R)</b> fırçalarını kullanın (<b>Shift + [ / ]</b> sertlik, <b>Ctrl+Z / Ctrl+Y</b> geri al/yinele).</li>
             <li data-i18n-html="help_tip_6_html"><b>16-bit TIFF ve Lightroom:</b> Büyük TIFF dosyaları doğrudan diskten açılır ve <b>Son Açılanlar</b> menüsünde listelenir. Doğrudan bir fotoğrafla açıldığında (ör. Birlikte Aç veya Lightroom <i>Edit In → Gırgır</i>), <b>Orijinal dosyanın üzerine kaydet</b> seçeneği (<b>-Edit</b> dosyalarında otomatik işaretli) <b>Ctrl+S</b> ile 16-bit derinlik, ICC, XMP/IPTC ve EXIF bilgilerini koruyarak orijinal dosyayı güvenle günceller; <b>Ctrl+Shift+S</b> her zaman Farklı Kaydet açar.</li>
-            <li data-i18n-html="help_tip_7_html"><b>İki aşamalı su + özne temizliği:</b> Önce <b>Özneyi Koru (S)</b> ile suyu temizleyin, ardından <b>2. Tur Temizle</b> düğmesine basın. Yeni turda <b>Ters Çevir (Shift + I)</b> ile temiz suyu kilitleyip yalnızca özne üzerindeki lekeleri temizleyebilir veya <b>Shift + P</b> ile korumayı silmeden geçici olarak kapatabilirsiniz.</li>
+            <li data-i18n-html="help_tip_7_html"><b>İki aşamalı su + özne temizliği:</b> Önce <b>Özneyi Koru (S)</b> ile suyu temizleyin, ardından <b>2. Tur Temizle</b> düğmesine basın. Yeni turda <b>Ters Çevir (Shift + I)</b> ile temiz suyu kilitleyip yalnızca özne üzerindeki lekeleri temizleyebilir veya <b>Shift + P</b> ile korumayı silmeden geçici olarak kapatabilirsiniz. Eğitim için paylaştığınızda tüm turların maskeleri ve ara sonuçları otomatik paketlenir; yeni fotoğraf açıldığında veya uygulama kapatıldığında bellek tamponu silinir.</li>
           </ul>
         </div>
       </div>
@@ -1162,7 +1165,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.5.4</span>
+              <span id="about-version-pill" class="version-pill">v0.5.5</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -1199,7 +1202,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.5.4</span>
+            <span id="about-version" class="about-meta-val">v0.5.5</span>
           </div>
           <div class="about-meta-item about-meta-span">
             <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>

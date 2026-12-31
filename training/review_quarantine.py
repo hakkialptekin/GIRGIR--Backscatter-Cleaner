@@ -80,8 +80,10 @@ def approve_zip(zip_path: Path, verified_dir: Path) -> Path:
         sub_id = meta.get("submission_id", zip_path.stem)
         out_dir = verified_dir / sub_id[:16]
         out_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("before.jpg", "mask.png", "after.jpg", "meta.json"):
-            if name in zf.namelist():
+        for name in zf.namelist():
+            if name in ("before.jpg", "mask.png", "after.jpg", "meta.json") or (
+                name.startswith("pass_") and name.endswith((".png", ".jpg"))
+            ):
                 (out_dir / name).write_bytes(zf.read(name))
     return out_dir
 

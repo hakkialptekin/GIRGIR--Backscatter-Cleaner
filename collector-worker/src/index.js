@@ -320,7 +320,27 @@ async function handleTrainingUpload(request, env, maxBytes) {
   const maskBytes = new Uint8Array(await maskFile.arrayBuffer());
   const afterBytes = afterFile instanceof File ? new Uint8Array(await afterFile.arrayBuffer()) : null;
 
-  const totalSize = beforeBytes.length + maskBytes.length + (afterBytes ? afterBytes.length : 0);
+  // Optional per-pass masks and intermediate results (pass_01_mask.png, pass_01_after.jpg, ...)
+  const extraEntries = [];
+  let extraBytesTotal = 0;
+  for (const [key, val] of form.entries()) {
+    const m = /^pass_(\d{2})_(mask|after)$/.exec(key);
+    if (!m || !(val instanceof File)) continue;
+    const passNum = parseInt(m[1], 10);
+    if (passNum < 1 || passNum > 8) continue;
+    const kind = m[2];
+    const bytes = new Uint8Array(await val.arrayBuffer());
+    if (kind === "mask") {
+      if (!isPng(bytes)) return jsonResponse({ error: `${key} must be a valid PNG` }, 400);
+      extraEntries.push({ filename: `${key}.png`, contentType: "image/png", bytes });
+    } else {
+      if (!isJpeg(bytes)) return jsonResponse({ error: `${key} must be a valid JPEG` }, 400);
+      extraEntries.push({ filename: `${key}.jpg`, contentType: "image/jpeg", bytes });
+    }
+    extraBytesTotal += bytes.length;
+  }
+
+  const totalSize = beforeBytes.length + maskBytes.length + (afterBytes ? afterBytes.length : 0) + extraBytesTotal;
   if (totalSize > maxBytes) {
     return jsonResponse({ error: `Decoded files exceed ${Math.round(maxBytes / 1048576)} MB limit` }, 413);
   }
@@ -330,7 +350,7 @@ async function handleTrainingUpload(request, env, maxBytes) {
 
   const id = crypto.randomUUID().replace(/-/g, "");
   const day = new Date().toISOString().slice(0, 10);
-  const incomingObjects = afterBytes ? 4 : 3;
+  const incomingObjects = (afterBytes ? 4 : 3) + extraEntries.length;
 
   const limitResp = await enforceFreeTierLimits(env, {
     kind: "upload",
@@ -367,6 +387,13 @@ async function handleTrainingUpload(request, env, maxBytes) {
       })
     );
   }
+  for (const extra of extraEntries) {
+    writes.push(
+      env.SUBMISSIONS_BUCKET.put(`${prefix}/${extra.filename}`, extra.bytes, {
+        httpMetadata: { contentType: extra.contentType },
+      })
+    );
+  }
 
   await Promise.all(writes);
   noteSuccessfulWrite("upload", day, totalSize + metaJson.length, incomingObjects);
@@ -376,7 +403,7 @@ async function handleTrainingUpload(request, env, maxBytes) {
     await recordCreditedContributor(env.SUBMISSIONS_BUCKET, meta.contributor.display_name);
   }
 
-  return jsonResponse({ status: "accepted", id, bytes: totalSize });
+  return jsonResponse({ status: "accepted", id, bytes: totalSize, extra_files: extraEntries.length });
 }
 
 async function handleFeedback(request, env, ctx, maxBytes) {

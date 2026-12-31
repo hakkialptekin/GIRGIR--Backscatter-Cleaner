@@ -798,6 +798,12 @@ def main() -> int:
                 server.should_exit = True
         return 0
     finally:
+        clear_fn = getattr(app.state, "clear_session_buffers", None)
+        if callable(clear_fn):
+            try:
+                clear_fn()
+            except Exception:
+                pass
         _cleanup_instance_file()
 
 

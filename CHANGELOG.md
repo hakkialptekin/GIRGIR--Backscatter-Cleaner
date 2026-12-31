@@ -2,6 +2,28 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.5] - 2026-12-31
+
+### Added
+- **Non-Blocking Auto-Protect Subject & Grayed-Out Photo Overlay (`server.py`, `subject_protect.py`, `ort_utils.py`, `web/*`):**
+  - Added async **`POST /api/session/{sid}/auto-protect/start`**, **`GET /api/session/{sid}/auto-protect/status`**, and **`GET /api/session/{sid}/auto-protect/result`** endpoints plus background `u2netp.onnx` warmup on photo load.
+  - Grays out and locks the photo area behind a live **"Detecting subject… / Özne tespit ediliyor…"** status overlay with elapsed time while keeping the window responsive.
+  - Optimized preprocessing (resizing to `320×320` before `wb_stretch` and reusing the resized frame across both passes) and disabled ORT CPU busy-wait spinning (`session.intra_op.allow_spinning=0`, leaving 1 core free on `<=4`-core CPUs) — **~2.35× faster** (`4.4s → 1.88s` warm, `max_gil_stall=19.7 ms`).
+- **Multi-Pass Training Mask & Iteration Buffering (`donate.py`, `server.py`, `launcher.py`, `collector-worker/src/index.js`, `training/review_quarantine.py`, `web/*`):**
+  - Buffers every cleaning pass's mask and intermediate healed image (`<=2400 px` `uint8`) in memory per session, bundling the cumulative union `mask.png` plus per-pass `pass_XX_mask.png` and `pass_XX_after.jpg` (respecting anonymous vs credited EXIF stripping on every intermediate JPEG and capping total upload size under `9.2 MB`).
+  - Clears all buffered iterations automatically when opening another photo or closing Gırgır.
+  - Updated Cloudflare Worker collector (`collector-worker/src/index.js`) and `training/review_quarantine.py` to validate, store, and extract optional `pass_XX_*` files.
+- **Scorpionfish Before / After Showcase (`README.md`, `docs/`):** Added side-by-side `1200×675` EXIF-free JPEGs (`docs/demo_scorpion_before.jpg`, `docs/demo_scorpion_after.jpg`) and a compact shared-palette animated wipe GIF (`docs/demo_scorpion_wipe.gif`, `256 KB`).
+
+### Changed
+- **Donate Modal Auto-Close & Duplicate-Submit Protection (`web/app.js`, `web/i18n.js`):** Closing the Donate modal immediately on submit, moving progress and confirmation to the status bar, and blocking duplicate submissions of the same finished result (resets automatically on new photo, heal, revert, 2nd Pass, or post-clean retouch).
+- **Updated Help Modal & Bilingual README (`web/index.html`, `web/i18n.js`, `README.md`):** Documented non-blocking Auto-Protect with grayed-out status overlay and multi-pass training mask buffering.
+
+### Tests
+- Added `test_auto_protect_async_job_endpoints` and `test_multipass_donation_buffers_iterations_and_clears_on_new_photo` (`42` passing tests total).
+
+---
+
 ## [0.5.4] - 2026-12-31
 
 ### Added

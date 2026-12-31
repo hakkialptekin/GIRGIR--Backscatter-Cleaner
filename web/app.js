@@ -117,6 +117,7 @@
     downloadPoll: null,
     updatePoll: null,
     healPoll: null,
+    autoProtectPoll: null,
     lastCoveragePct: 0,
     lastHealSec: null,
     updateInfo: null,
@@ -130,6 +131,8 @@
     extBeforeDims: null,
     extAfterDims: null,
     extBusy: false,
+    donateBusy: false,
+    resultDonated: false,
   };
 
   const canvas = $("main-canvas");
@@ -159,6 +162,17 @@
     return key ? t(key) : stage || t("busy_healing");
   }
 
+  const AUTO_PROTECT_STAGE_MAP = {
+    "Loading subject model…": "stage_loading_subject",
+    "Detecting subject…": "stage_detecting_subject",
+    "Checking background subjects…": "stage_checking_bg_subjects",
+  };
+
+  function translateAutoProtectStage(stage) {
+    const key = stage ? AUTO_PROTECT_STAGE_MAP[stage] : null;
+    return key ? t(key) : stage || t("busy_detecting_subject");
+  }
+
   function formatErr(msg) {
     return t("err_prefix", { msg });
   }
@@ -169,9 +183,15 @@
     el.title = msg;
   }
 
-  function setBusy(visible, text = null, { showProgress = false, cancellable = false } = {}) {
+  function setBusy(visible, text = null, { showProgress = false, cancellable = false, subText = "" } = {}) {
     $("busy-text").textContent = text || t("busy_default");
+    $("busy-sub").textContent = subText || "";
+    $("busy-sub").classList.toggle("hidden", !subText);
     $("busy-overlay").classList.toggle("hidden", !visible);
+    viewport.classList.toggle("is-busy", !!visible);
+    if (visible) {
+      brushCursor.classList.add("hidden");
+    }
     $("heal-progress-wrap").classList.toggle("hidden", !showProgress);
     $("btn-cancel-heal").classList.toggle("hidden", !cancellable);
     if (showProgress) {
@@ -853,6 +873,11 @@
   }
 
   async function applyLoadedSession(data, { launchedFromArg = false } = {}) {
+    stopHealPolling();
+    stopAutoProtectPolling();
+    state.autoProtectBusy = false;
+    state.donateBusy = false;
+    state.resultDonated = false;
     state.sessionId = data.session_id;
     state.filename = data.filename;
     state.sourcePath = data.source_path || "";
@@ -915,7 +940,7 @@
     $("post-pass-row").classList.add("hidden");
     $("btn-export").disabled = true;
     $("btn-export-mask").disabled = false;
-    $("btn-open-donate").disabled = false;
+    syncDonateButtons();
     renderPhotoMeta();
     state.lastHealSec = null;
     $("stat-time").textContent = "—";
@@ -1185,7 +1210,7 @@
 
   function canvasHasPixels(c) {
     if (!c.width || !c.height) return false;
-    const data = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+    const data = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] > 10) return true;
     }
@@ -1336,8 +1361,10 @@
             state.speckCacheKey = "";
             state.canPostUndo = !!data.can_undo;
             state.canPostRedo = !!data.can_redo;
+            state.resultDonated = false;
             clearLiveStroke();
             $("btn-export").disabled = false;
+            syncDonateButtons();
             $("post-pass-row").classList.remove("hidden");
             $("stat-spots").textContent = data.spots_detected;
             $("stat-coverage").textContent = `${data.coverage_pct}%`;
@@ -1387,8 +1414,10 @@
     $("btn-speck-finder").classList.remove("active");
     state.canPostUndo = false;
     state.canPostRedo = false;
+    state.resultDonated = false;
     clearLiveStroke();
     $("btn-export").disabled = true;
+    syncDonateButtons();
     $("post-pass-row").classList.add("hidden");
     state.lastHealSec = null;
     $("stat-time").textContent = "—";
@@ -1429,8 +1458,10 @@
       $("btn-speck-finder").classList.remove("active");
       state.canPostUndo = false;
       state.canPostRedo = false;
+      state.resultDonated = false;
       clearLiveStroke();
       $("btn-export").disabled = true;
+      syncDonateButtons();
       $("post-pass-row").classList.add("hidden");
       state.lastHealSec = null;
       $("stat-time").textContent = "—";
@@ -1471,7 +1502,7 @@
         }
         const saved = await res.json();
         setStatus(t("status_saved_inplace", { path: saved.path || state.sourcePath }));
-        if (state.shareTrainingEnabled) {
+        if (state.shareTrainingEnabled && !state.resultDonated && !state.donateBusy) {
           openDonateModal({ precheckConsent: true });
         }
       } catch (err) {
@@ -1512,7 +1543,7 @@
         }
         const saved = await res.json();
         setStatus(t("status_saved_local", { path: saved.path || targetPath }));
-        if (state.shareTrainingEnabled) {
+        if (state.shareTrainingEnabled && !state.resultDonated && !state.donateBusy) {
           openDonateModal({ precheckConsent: true });
         }
       } catch (err) {
@@ -1531,7 +1562,7 @@
     a.remove();
     setStatus(t("status_exporting", { fmt }));
 
-    if (state.shareTrainingEnabled) {
+    if (state.shareTrainingEnabled && !state.resultDonated && !state.donateBusy) {
       openDonateModal({ precheckConsent: true });
     }
   }
@@ -1738,14 +1769,32 @@
 
   function syncDonateButtons() {
     const consented = $("donate-consent").checked;
-    $("btn-donate-upload").disabled = !(consented && state.donateUploadConfigured);
+    $("btn-donate-upload").disabled =
+      state.donateBusy || state.resultDonated || !(consented && state.donateUploadConfigured);
+    const openBtn = $("btn-open-donate");
+    if (openBtn) {
+      openBtn.disabled = !state.sessionId || state.donateBusy || state.resultDonated;
+    }
   }
 
   function openDonateModal({ precheckConsent = false } = {}) {
-    if (!state.sessionId) return;
+    if (!state.sessionId || state.donateBusy) return;
+    if (state.resultDonated) {
+      setStatus(t("donate_already_sent"));
+      return;
+    }
     $("donate-consent").checked = !!precheckConsent;
-    $("donate-include-after").disabled = !state.cleanedImg;
-    $("donate-include-after").checked = !!state.cleanedImg;
+    const hasAfter = !!(state.cleanedImg || state.passCount > 1);
+    $("donate-include-after").disabled = !hasAfter;
+    $("donate-include-after").checked = hasAfter;
+    const mpNote = $("donate-multipass-note");
+    if (state.passCount > 1) {
+      mpNote.textContent = t("donate_multipass_note", { n: state.passCount });
+      mpNote.classList.remove("hidden");
+    } else {
+      mpNote.textContent = "";
+      mpNote.classList.add("hidden");
+    }
     hydrateAttributionControls("donate", state.detectedOwner);
     const fb = $("donate-feedback");
     if (!state.donateUploadConfigured) {
@@ -1794,19 +1843,30 @@
   }
 
   async function submitDonation() {
-    if (!state.sessionId || !$("donate-consent").checked || !state.donateUploadConfigured) return;
-    $("btn-donate-upload").disabled = true;
+    if (
+      !state.sessionId ||
+      state.donateBusy ||
+      state.resultDonated ||
+      !$("donate-consent").checked ||
+      !state.donateUploadConfigured
+    ) {
+      return;
+    }
+    const sid = state.sessionId;
+    state.donateBusy = true;
+    state.resultDonated = true;
+    syncDonateButtons();
     const isAnon = $("donate-anon-yes").checked;
     const contribName = isAnon ? "" : $("donate-contrib-name").value.trim();
-    const fb = $("donate-feedback");
-    fb.classList.remove("hidden");
-    fb.textContent = isAnon ? t("donate_scrubbing_anon") : t("donate_scrubbing_up");
+    // Hide the modal immediately so the user cannot accidentally double-submit
+    $("donate-modal").classList.add("hidden");
+    setStatus(isAnon ? t("donate_scrubbing_anon") : t("donate_scrubbing_up"));
 
     try {
       const payload = {
         ...collectMaskPayload(),
         consent_accepted: true,
-        include_after: $("donate-include-after").checked && !!state.cleanedImg,
+        include_after: $("donate-include-after").checked && !!(state.cleanedImg || state.passCount > 1),
         scene_type: $("donate-scene").value,
         water_type: $("donate-water").value,
         backscatter_type: $("donate-backscatter").value,
@@ -1817,7 +1877,7 @@
         contributor_name: contribName,
         mode: "upload",
       };
-      const res = await fetch(`/api/session/${state.sessionId}/donate`, {
+      const res = await fetch(`/api/session/${sid}/donate`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -1828,14 +1888,26 @@
       }
 
       const data = await res.json();
-      const msg = isAnon
-        ? t("donate_done_anon", { size: data.size_kb, res: data.resolution })
-        : t("donate_done_upload", { size: data.size_kb, res: data.resolution });
-      fb.textContent = msg;
-      setStatus(msg);
+      const passes = data.pass_count || 1;
+      const msg =
+        passes > 1
+          ? isAnon
+            ? t("donate_done_anon_multi", { size: data.size_kb, res: data.resolution, passes })
+            : t("donate_done_upload_multi", { size: data.size_kb, res: data.resolution, passes })
+          : isAnon
+            ? t("donate_done_anon", { size: data.size_kb, res: data.resolution })
+            : t("donate_done_upload", { size: data.size_kb, res: data.resolution });
+      if (state.sessionId === sid) {
+        setStatus(msg);
+      }
     } catch (err) {
-      fb.textContent = formatErr(err.message);
+      if (state.sessionId === sid) {
+        state.resultDonated = false;
+        setStatus(formatErr(err.message));
+        await showAppAlert(err.message);
+      }
     } finally {
+      state.donateBusy = false;
       syncDonateButtons();
     }
   }
@@ -3093,9 +3165,9 @@
   $("tool-restore").addEventListener("click", () => setTool("restore"));
 
   function snapshotMaskState() {
-    const pCtx = state.protectCanvas.getContext("2d");
-    const aCtx = state.addCanvas.getContext("2d");
-    const bCtx = state.blobExcludeCanvas.getContext("2d");
+    const pCtx = state.protectCanvas.getContext("2d", { willReadFrequently: true });
+    const aCtx = state.addCanvas.getContext("2d", { willReadFrequently: true });
+    const bCtx = state.blobExcludeCanvas.getContext("2d", { willReadFrequently: true });
     return {
       protect: pCtx.getImageData(0, 0, state.prevW, state.prevH),
       add: aCtx.getImageData(0, 0, state.prevW, state.prevH),
@@ -3268,6 +3340,8 @@
       if (data.changed && data.cleaned_url) {
         state.cleanedImg = await loadImg(data.cleaned_url);
         state.speckCacheKey = "";
+        state.resultDonated = false;
+        syncDonateButtons();
         render();
         setStatus(t(isUndo ? "status_post_undo" : "status_post_redo"));
       }
@@ -3328,12 +3402,12 @@
     const has = !!(state.sessionId && canvasHasPixels(state.protectCanvas));
     state.hasProtectMask = has;
 
-    toggleBtn.disabled = !state.sessionId || (!has && !state.subjectProtectAvailable);
+    toggleBtn.disabled = !state.sessionId || state.autoProtectBusy || (!has && !state.subjectProtectAvailable);
     toggleBtn.classList.toggle("is-on", has && state.protectEnabled);
     toggleBtn.classList.toggle("is-paused", has && !state.protectEnabled);
     toggleLbl.textContent = t(has && state.protectEnabled ? "protect_state_on" : "protect_state_off");
 
-    invertBtn.disabled = !has;
+    invertBtn.disabled = !has || state.autoProtectBusy;
   }
 
   function toggleProtectMask() {
@@ -3390,28 +3464,81 @@
   $("btn-toggle-protect").addEventListener("click", toggleProtectMask);
   $("btn-invert-protect").addEventListener("click", invertProtectMask);
 
+  function stopAutoProtectPolling() {
+    if (state.autoProtectPoll) {
+      clearTimeout(state.autoProtectPoll);
+      state.autoProtectPoll = null;
+    }
+  }
+
   async function runAutoProtect() {
     if (!state.sessionId || !state.subjectProtectAvailable || state.autoProtectBusy) return;
+    const sid = state.sessionId;
     state.autoProtectBusy = true;
     $("btn-auto-protect").disabled = true;
+    syncProtectMaskControls();
+    setBusy(true, t("busy_detecting_subject"));
     setStatus(t("status_auto_protecting"));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     try {
-      const res = await fetch(`/api/session/${state.sessionId}/auto-protect`, {
+      const startRes = await fetch(`/api/session/${sid}/auto-protect/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ threshold: 0.5, dilate_px: 2 }),
       });
+      if (!startRes.ok) {
+        const err = await startRes.json().catch(() => ({ detail: startRes.statusText }));
+        throw new Error(err.detail || t("err_autoprotect"));
+      }
+
+      let st = null;
+      while (true) {
+        if (state.sessionId !== sid) return;
+        const stRes = await fetch(`/api/session/${sid}/auto-protect/status`);
+        if (!stRes.ok) {
+          const err = await stRes.json().catch(() => ({ detail: stRes.statusText }));
+          throw new Error(err.detail || t("err_autoprotect"));
+        }
+        st = await stRes.json();
+        if (st.state === "running") {
+          $("busy-text").textContent = translateAutoProtectStage(st.stage);
+          const subEl = $("busy-sub");
+          if (st.elapsed_s >= 0.4) {
+            subEl.textContent = t("progress_elapsed", { s: st.elapsed_s });
+            subEl.classList.remove("hidden");
+          }
+          await new Promise((resolve) => {
+            state.autoProtectPoll = setTimeout(() => {
+              state.autoProtectPoll = null;
+              resolve();
+            }, 180);
+          });
+          continue;
+        }
+        break;
+      }
+
+      if (state.sessionId !== sid) return;
+      if (!st || st.state === "error") {
+        throw new Error((st && st.error) || t("err_autoprotect"));
+      }
+      if (st.state !== "done" || !st.result_url) {
+        throw new Error(t("err_autoprotect"));
+      }
+
+      const res = await fetch(st.result_url);
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: res.statusText }));
         throw new Error(err.detail || t("err_autoprotect"));
       }
-      const cov = parseFloat(res.headers.get("X-Subject-Coverage-Pct") || "0");
-      const ms = Math.round(parseFloat(res.headers.get("X-Protect-Ms") || "0"));
+      const cov = parseFloat(res.headers.get("X-Subject-Coverage-Pct") || String(st.coverage_pct || 0));
+      const ms = Math.round(parseFloat(res.headers.get("X-Protect-Ms") || String(st.elapsed_ms || 0)));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const im = await loadImg(url);
       URL.revokeObjectURL(url);
 
+      if (state.sessionId !== sid) return;
       if (cov < 0.2) {
         setStatus(t("status_auto_protect_empty"));
         return;
@@ -3424,7 +3551,6 @@
       pCtx.drawImage(im, 0, 0, state.prevW, state.prevH);
       pCtx.restore();
       state.protectEnabled = true;
-      syncProtectMaskControls();
 
       const aCtx = state.addCanvas.getContext("2d");
       aCtx.save();
@@ -3437,10 +3563,17 @@
       await requestMaskUpdate();
       setStatus(t("status_auto_protected", { pct: cov.toFixed(1), ms }));
     } catch (err) {
-      setStatus(formatErr(err.message));
+      if (state.sessionId === sid) {
+        setStatus(formatErr(err.message));
+      }
     } finally {
+      stopAutoProtectPolling();
       state.autoProtectBusy = false;
+      if (state.sessionId === sid) {
+        setBusy(false);
+      }
       $("btn-auto-protect").disabled = !state.sessionId || !state.subjectProtectAvailable;
+      syncProtectMaskControls();
     }
   }
 
@@ -3552,6 +3685,8 @@
       state.speckCacheKey = "";
       state.canPostUndo = !!data.can_undo;
       state.canPostRedo = !!data.can_redo;
+      state.resultDonated = false;
+      syncDonateButtons();
       clearLiveStroke();
       render();
       setStatus(
@@ -4155,7 +4290,7 @@
       tag === "SELECT" ||
       (tag === "INPUT" && !["range", "checkbox", "radio", "button"].includes((e.target.type || "").toLowerCase()));
     if (isTextInput) return;
-    if (!$("app-dialog-modal").classList.contains("hidden")) {
+    if (!$("app-dialog-modal").classList.contains("hidden") || state.autoProtectBusy) {
       return;
     }
     if (

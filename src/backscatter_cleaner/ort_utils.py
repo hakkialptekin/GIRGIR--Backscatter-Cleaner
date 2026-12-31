@@ -240,7 +240,13 @@ def _configure_cpu_options(sess_opts, cpu_threads_cap: int) -> None:
     sess_opts.enable_cpu_mem_arena = True
     n_cpu = os.cpu_count() or 4
     sess_opts.inter_op_num_threads = 1
-    sess_opts.intra_op_num_threads = max(1, min(cpu_threads_cap, n_cpu // 2)) if n_cpu > 4 else n_cpu
+    sess_opts.intra_op_num_threads = (
+        max(1, min(cpu_threads_cap, n_cpu // 2)) if n_cpu > 4 else max(1, n_cpu - 1)
+    )
+    try:
+        sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    except Exception:
+        pass
 
 
 def create_cpu_ort_session(

@@ -19,7 +19,7 @@ import time
 import urllib.request
 import uuid
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -46,7 +46,22 @@ def get_donate_url() -> str:
 DEFAULT_DONATE_URL = get_donate_url()
 DEFAULT_SUBMISSIONS_DIR = get_submissions_dir()
 DONATE_MAX_DIM = 2400
+MAX_BUFFERED_PASSES = 8
+DONATE_UPLOAD_BUDGET_BYTES = 9_200_000
 CONSENT_VERSION = "2026-01-training-only-v1"
+
+
+@dataclass
+class DonationIteration:
+    pass_index: int
+    mask_u8: np.ndarray
+    after_rgb: Optional[np.ndarray] = None  # float32 [0..1] or uint8 [0..255] RGB
+    detector_name: str = "classical"
+    healer_method: str = ""
+    had_brush_edits: bool = False
+    used_eyedropper: bool = False
+    spots_detected: int = 0
+    mask_params: Optional[dict] = None
 
 
 @dataclass
@@ -58,6 +73,7 @@ class DonationBundle:
     meta: dict
     width: int
     height: int
+    extra_files: dict[str, tuple[str, bytes]] = field(default_factory=dict)
 
     @property
     def total_bytes(self) -> int:
@@ -65,6 +81,7 @@ class DonationBundle:
             len(self.before_jpg)
             + len(self.mask_png)
             + (len(self.after_jpg) if self.after_jpg else 0)
+            + sum(len(raw) for _, raw in self.extra_files.values())
             + len(json.dumps(self.meta).encode("utf-8"))
         )
 
@@ -75,6 +92,8 @@ class DonationBundle:
             zf.writestr("mask.png", self.mask_png)
             if self.after_jpg is not None:
                 zf.writestr("after.jpg", self.after_jpg)
+            for fname, (_, raw) in self.extra_files.items():
+                zf.writestr(fname, raw)
             zf.writestr("meta.json", json.dumps(self.meta, indent=2))
         return buf.getvalue()
 
@@ -219,6 +238,13 @@ def extract_owner_only_exif(
         return dst.tobytes()
     except Exception:
         return None
+
+
+def _to_float32_rgb(arr: np.ndarray) -> np.ndarray:
+    """Convert uint8 [0..255] or float [0..1] RGB array to clipped float32 [0..1]."""
+    if arr.dtype == np.uint8:
+        return arr.astype(np.float32) / 255.0
+    return np.clip(arr.astype(np.float32, copy=False), 0.0, 1.0)
 
 
 def _resize_rgb(rgb_f32: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
@@ -373,12 +399,15 @@ def build_donation_bundle(
     source_exif_bytes: Optional[bytes] = None,
     anonymous: bool = True,
     contributor_name: str = "",
+    iterations: Optional[list[DonationIteration]] = None,
 ) -> DonationBundle:
     """Build a resized training bundle.
 
     If ``anonymous`` is True, ALL EXIF metadata (including owner/copyright) is stripped.
     If ``anonymous`` is False, GPS/camera/technical EXIF are stripped while owner/copyright
     tags are preserved and ``contributor_name`` (or EXIF Artist) is recorded for the Thanks page.
+    When multiple ``iterations`` are provided, top-level ``mask.png`` stores the cumulative
+    union of every pass and ``extra_files`` stores each pass's mask and intermediate result.
     """
     sub_id = uuid.uuid4().hex
     clean_name = "" if anonymous else (_clean_display_name(contributor_name) or extract_owner_display_name(source_exif_bytes))
@@ -387,16 +416,96 @@ def build_donation_bundle(
     before_jpg, out_w, out_h = _encode_scrubbed_jpeg(
         before_rgb, max_dim=DONATE_MAX_DIM, quality=92, owner_exif_bytes=owner_exif
     )
-    mask_png = _encode_mask_png(full_mask_u8, out_w, out_h)
 
     after_jpg = None
     if include_after and after_rgb is not None:
         after_jpg, _, _ = _encode_scrubbed_jpeg(
-            after_rgb, max_dim=DONATE_MAX_DIM, quality=92, owner_exif_bytes=owner_exif
+            _to_float32_rgb(after_rgb), max_dim=DONATE_MAX_DIM, quality=92, owner_exif_bytes=owner_exif
+        )
+
+    def _to_bin_target(m: np.ndarray) -> np.ndarray:
+        if m.shape[1] != out_w or m.shape[0] != out_h:
+            resized = cv2.resize(m, (out_w, out_h), interpolation=cv2.INTER_NEAREST)
+        else:
+            resized = m
+        return (resized > 127).astype(np.uint8) * 255
+
+    extra_files: dict[str, tuple[str, bytes]] = {}
+    iterations_meta: list[dict] = []
+    intermediate_after_sources: list[tuple[int, str, np.ndarray]] = []  # (meta_idx, fname, rgb_f32)
+
+    valid_iters = [it for it in (iterations or []) if it is not None and it.mask_u8 is not None]
+    if valid_iters:
+        cum_mask = np.zeros((out_h, out_w), dtype=np.uint8)
+        multi = len(valid_iters) > 1
+        for idx, it in enumerate(valid_iters, 1):
+            m_bin = _to_bin_target(it.mask_u8)
+            cum_mask = cv2.bitwise_or(cum_mask, m_bin)
+            it_cov = round(100.0 * float(np.count_nonzero(m_bin)) / max(1, out_h * out_w), 3)
+            if multi:
+                mask_fname = f"pass_{idx:02d}_mask.png"
+                extra_files[mask_fname] = ("image/png", _encode_mask_png(m_bin, out_w, out_h))
+                after_fname: Optional[str] = None
+                if idx == len(valid_iters):
+                    after_fname = "after.jpg" if after_jpg is not None else None
+                elif include_after and it.after_rgb is not None:
+                    after_fname = f"pass_{idx:02d}_after.jpg"
+                    f32_after = _to_float32_rgb(it.after_rgb)
+                    extra_files[after_fname] = (
+                        "image/jpeg",
+                        _encode_scrubbed_jpeg_exact(
+                            f32_after, out_w, out_h, quality=86, owner_exif_bytes=owner_exif
+                        ),
+                    )
+                    intermediate_after_sources.append((len(iterations_meta), after_fname, f32_after))
+            else:
+                mask_fname = "mask.png"
+                after_fname = "after.jpg" if after_jpg is not None else None
+
+            iterations_meta.append(
+                {
+                    "pass_index": int(it.pass_index or idx),
+                    "mask_file": mask_fname,
+                    "after_file": after_fname,
+                    "detector": str(it.detector_name or detector_name)[:64],
+                    "healer_method": str(it.healer_method or "")[:32],
+                    "had_brush_edits": bool(it.had_brush_edits),
+                    "used_eyedropper": bool(it.used_eyedropper),
+                    "spots_detected": int(it.spots_detected),
+                    "mask_coverage_pct": it_cov,
+                    "mask_params": it.mask_params or {},
+                }
+            )
+        mask_png = _encode_mask_png(cum_mask, out_w, out_h)
+        mask_cov = round(100.0 * float(np.count_nonzero(cum_mask)) / max(1, out_h * out_w), 3)
+        pass_count = len(valid_iters)
+        cumulative_flag = multi
+        eff_had_brush = bool(had_brush_edits or any(it.had_brush_edits for it in valid_iters))
+        eff_used_eye = bool(used_eyedropper or any(it.used_eyedropper for it in valid_iters))
+    else:
+        mask_bin = _to_bin_target(full_mask_u8)
+        mask_png = _encode_mask_png(mask_bin, out_w, out_h)
+        mask_cov = round(100.0 * float(np.count_nonzero(mask_bin)) / max(1, out_h * out_w), 3)
+        pass_count = 1
+        cumulative_flag = False
+        eff_had_brush = bool(had_brush_edits)
+        eff_used_eye = bool(used_eyedropper)
+        iterations_meta.append(
+            {
+                "pass_index": 1,
+                "mask_file": "mask.png",
+                "after_file": "after.jpg" if after_jpg is not None else None,
+                "detector": detector_name[:64],
+                "healer_method": "",
+                "had_brush_edits": eff_had_brush,
+                "used_eyedropper": eff_used_eye,
+                "spots_detected": 0,
+                "mask_coverage_pct": mask_cov,
+                "mask_params": mask_params or {},
+            }
         )
 
     orig_h, orig_w = before_rgb.shape[:2]
-    mask_cov = round(100.0 * float(np.count_nonzero(full_mask_u8 > 127)) / max(1, orig_h * orig_w), 3)
 
     meta = {
         "submission_id": sub_id,
@@ -428,14 +537,18 @@ def build_donation_bundle(
             "tricky_elements": _sanitize_tricky_elements(tricky_elements),
             "rating": rating[:32],
             "detector": detector_name[:64],
-            "had_brush_edits": bool(had_brush_edits),
-            "used_eyedropper": bool(used_eyedropper),
+            "had_brush_edits": eff_had_brush,
+            "used_eyedropper": eff_used_eye,
             "mask_coverage_pct": mask_cov,
+            "pass_count": pass_count,
+            "cumulative_mask": cumulative_flag,
             "mask_params": mask_params or {},
             "notes": notes.strip()[:300],
         },
+        "iterations": iterations_meta,
     }
-    return DonationBundle(
+
+    bundle = DonationBundle(
         submission_id=sub_id,
         before_jpg=before_jpg,
         mask_png=mask_png,
@@ -443,7 +556,27 @@ def build_donation_bundle(
         meta=meta,
         width=out_w,
         height=out_h,
+        extra_files=extra_files,
     )
+
+    # Stay safely under Cloudflare Worker's 10 MB upload cap:
+    # 1) lower intermediate JPEG quality; 2) drop oldest intermediate after JPEGs (masks are ALWAYS kept).
+    if intermediate_after_sources and bundle.total_bytes > DONATE_UPLOAD_BUDGET_BYTES:
+        for _, fname, f32_after in intermediate_after_sources:
+            bundle.extra_files[fname] = (
+                "image/jpeg",
+                _encode_scrubbed_jpeg_exact(
+                    f32_after, out_w, out_h, quality=74, owner_exif_bytes=owner_exif
+                ),
+            )
+    if intermediate_after_sources and bundle.total_bytes > DONATE_UPLOAD_BUDGET_BYTES:
+        for meta_idx, fname, _ in intermediate_after_sources:
+            if bundle.total_bytes <= DONATE_UPLOAD_BUDGET_BYTES:
+                break
+            bundle.extra_files.pop(fname, None)
+            bundle.meta["iterations"][meta_idx]["after_file"] = None
+
+    return bundle
 
 
 def build_external_pair_bundle(
@@ -668,6 +801,8 @@ def upload_donation_bundle(bundle: DonationBundle, endpoint_url: str, timeout_s:
     ]
     if bundle.after_jpg is not None:
         files.append(("after", "after.jpg", "image/jpeg", bundle.after_jpg))
+    for fname, (ctype, raw) in bundle.extra_files.items():
+        files.append((Path(fname).stem, fname, ctype, raw))
 
     payload, content_type = _encode_multipart(
         fields={"meta": json.dumps(bundle.meta)},
