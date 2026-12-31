@@ -52,7 +52,7 @@
         <span class="top-action-label" data-i18n="btn_help">Yardım</span>
       </button>
       <button id="btn-open-about" class="top-version-btn" type="button" data-i18n-title="btn_about_tip" aria-label="About">
-        <span id="top-version-label">v0.5.3</span>
+        <span id="top-version-label">v0.5.4</span>
       </button>
       <div class="top-sep"></div>
       <div class="seg-group lang-switch" role="group" aria-label="Language">
@@ -67,40 +67,13 @@
     <div class="editor-column">
       <!-- Neutral Matte Darkroom Viewport -->
       <section id="viewport" class="viewport">
-      <div id="welcome-splash" class="welcome-splash hidden" role="dialog" aria-label="Welcome to Gırgır">
-        <div class="welcome-splash-card">
-          <div class="welcome-splash-brand">
-            <img src="/static/favicon.png?v=2" alt="" class="brand-icon" onerror="this.style.display='none'" />
-            <span class="welcome-splash-title" data-i18n="brand_title">Gırgır</span>
-            <span class="welcome-splash-sub" data-i18n="welcome_splash_sub">Sualtı Backscatter Stüdyosu</span>
-          </div>
-          <div id="welcome-splash-stage" class="ba-stage ba-stage-splash">
-            <img src="/static/assets/welcome_before.jpg" alt="" class="ba-img ba-img-before" draggable="false" />
-            <div class="ba-after-wrap">
-              <img src="/static/assets/welcome_after.jpg" alt="" class="ba-img ba-img-after" draggable="false" />
-            </div>
-            <div class="ba-divider"><div class="ba-divider-knob"></div></div>
-            <span class="ba-pill ba-pill-before" data-i18n="split_before">ÖNCESİ</span>
-            <span class="ba-pill ba-pill-after" data-i18n="split_after">SONRASI</span>
-          </div>
-          <div class="welcome-splash-foot">
-            <span class="welcome-splash-credit" data-i18n="welcome_demo_credit">Gırgır ile temizlendi · © Hakkı Alp Tekin</span>
-            <button id="btn-skip-splash" class="link-btn" type="button" data-i18n="welcome_splash_skip">Geç</button>
-          </div>
-        </div>
-      </div>
-
       <div id="dropzone" class="dropzone">
         <div class="dropzone-card">
-          <div id="drop-ba-stage" class="ba-stage ba-stage-drop" data-i18n-title="drop_ba_tip">
-            <img src="/static/assets/welcome_before.jpg" alt="" class="ba-img ba-img-before" draggable="false" />
-            <div class="ba-after-wrap">
-              <img src="/static/assets/welcome_after.jpg" alt="" class="ba-img ba-img-after" draggable="false" />
-            </div>
-            <div class="ba-divider"><div class="ba-divider-knob ba-divider-knob-sm"></div></div>
-            <span class="ba-pill ba-pill-sm ba-pill-before" data-i18n="split_before">ÖNCESİ</span>
-            <span class="ba-pill ba-pill-sm ba-pill-after" data-i18n="split_after">SONRASI</span>
-          </div>
+          <svg class="drop-svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="10" width="36" height="28" rx="4" />
+            <circle cx="17" cy="20" r="3" />
+            <path d="m8 34 10-10 7 7 5-5 10 8" />
+          </svg>
           <h2 data-i18n="drop_title">Sualtı fotoğrafını buraya bırakın</h2>
           <p data-i18n-html="drop_desc_html"><strong>16-bit TIFF</strong>, PNG, JPEG, WebP, AVIF, BMP ve JPEG 2000 desteklenir &mdash; ICC renk profili ve EXIF korunur.</p>
           <label id="btn-open-photo-drop" class="btn btn-primary file-btn">
@@ -371,6 +344,20 @@
                 </button>
                 <button id="mask-color-bw" class="mask-swatch-btn" type="button" data-mask-color="bw" data-i18n-title="mask_color_bw_tip" aria-label="B&amp;W">
                   <span class="swatch-dot swatch-bw"></span>
+                </button>
+              </div>
+            </div>
+
+            <div class="protect-ctrl-row">
+              <span class="field-label" data-i18n="lbl_protect_mask">Koruma Maskesi</span>
+              <div class="protect-ctrl-group" role="group" aria-label="Protect Mask Controls">
+                <button id="btn-toggle-protect" class="protect-ctrl-btn" type="button" disabled data-i18n-title="btn_toggle_protect_tip">
+                  <span class="protect-status-dot"></span>
+                  <span id="btn-toggle-protect-label" data-i18n="protect_state_off">Kapalı</span>
+                </button>
+                <button id="btn-invert-protect" class="protect-ctrl-btn" type="button" disabled data-i18n-title="btn_invert_protect_tip">
+                  <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor"/></svg>
+                  <span data-i18n="btn_invert_protect">Ters Çevir</span>
                 </button>
               </div>
             </div>
@@ -980,7 +967,20 @@
                 <strong data-i18n="help_tool_autoprotect_title">Özneyi Koru (Yapay Zeka)</strong>
                 <span class="help-kbd">S</span>
               </div>
-              <div class="help-tool-desc" data-i18n="help_tool_autoprotect_desc">Yerleşik U²-Net modeliyle dalgıç veya deniz canlıları üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur.</div>
+              <div class="help-tool-desc" data-i18n="help_tool_autoprotect_desc">Yerleşik U²-Net modeliyle hem ön plandaki hem de arka plandaki özneler (ör. kaplumbağa ve dalgıç) üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur.</div>
+            </div>
+          </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-green" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" stroke="none"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_protect_ctrl_title">Koruma Maskesini Aç/Kapat ve Ters Çevir</strong>
+                <span class="help-kbd">Shift + P · Shift + I</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_protect_ctrl_desc">Maske Ayarları'ndaki Açık/Kapalı (Shift + P) düğmesiyle koruma maskesini silmeden geçici olarak devre dışı bırakıp tekrar açın; Ters Çevir (Shift + I) ile temizlenen suyu kilitleyip yalnızca özne üzerindeki lekeleri temizleyin.</div>
             </div>
           </div>
 
@@ -1074,6 +1074,19 @@
               <div class="help-tool-desc" data-i18n="help_tool_restore_desc">Temizleme sonrasında aşırı yumuşayan mercan, balık gözü veya dokulara orijinal pikselleri geri getirir. Sertlik (%0–100 · Shift + [ / ]) ile keskin kenardan yumuşak geçişe kadar ayar yapabilirsiniz.</div>
             </div>
           </div>
+
+          <div class="help-tool-item">
+            <div class="help-tool-icon">
+              <svg class="ico ico-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.4-3.5L13 6"/><path d="M13 2.5V6H9.5"/></svg>
+            </div>
+            <div class="help-tool-body">
+              <div class="help-tool-head">
+                <strong data-i18n="help_tool_secondpass_title">Sahne Profilleri ve 2. Tur Temizleme</strong>
+                <span class="help-kbd" data-i18n="help_kbd_secondpass">Maske / Sonrası</span>
+              </div>
+              <div class="help-tool-desc" data-i18n="help_tool_secondpass_desc">Maske Ayarları'nın üstündeki İnce Silt, Dengeli ve Büyük Bokeh düğmeleriyle sahneye uygun başlangıç ayarlarını tek tıkla yükleyin. Temizleme sonrası alt çubuktaki 2. Tur Temizle düğmesiyle, temizlenmiş görüntüyü yeni bir tespit turuna aktarırken orijinal fotoğrafı Karşılaştır ve Geri Getir (R) için koruyun.</div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1082,9 +1095,9 @@
           <strong data-i18n="help_wf_title">Hızlı 4 Adımlı İş Akışı</strong>
           <ol class="help-ol">
             <li data-i18n-html="help_wf_1_html"><b>Fotoğrafı açın:</b> Sürükleyip bırakın, <b>Fotoğraf Aç</b> düğmesine basın veya Windows'ta <b>Birlikte Aç &rarr; Gırgır</b> kullanın.</li>
-            <li data-i18n-html="help_wf_2_html"><b>Maskeyi hazırlayın:</b> Otomatik tespitte <b>Hassasiyet</b> ayarını kullanın veya <b>Partikül Seç (I)</b> ile benzer lekeleri yakalayın.</li>
+            <li data-i18n-html="help_wf_2_html"><b>Maskeyi hazırlayın:</b> Bir <b>Sahne Profili</b> (İnce Silt, Dengeli veya Büyük Bokeh) seçin, <b>Hassasiyet</b> ayarını düzenleyin veya <b>Partikül Seç (I)</b> ile benzer lekeleri yakalayın.</li>
             <li data-i18n-html="help_wf_3_html"><b>Özneyi koruyun ve temizleyin:</b> <b>Özneyi Koru (S)</b>, <b>Koruma Kementi (L)</b> ya da <b>Koruma Fırçası (P)</b> ile hassas alanları işaretleyip <b>Temizle</b> düğmesine basın.</li>
-            <li data-i18n-html="help_wf_4_html"><b>İnce rötuş ve kayıt:</b> <b>Leke Düzelt (T)</b> ve <b>Orijinali Geri Getir (R)</b> ile son dokunuşları yapın, ardından <b>Kaydet</b> ile dışa aktarın.</li>
+            <li data-i18n-html="help_wf_4_html"><b>2. tur, ince rötuş ve kayıt:</b> İki aşamalı temizlik için <b>2. Tur Temizle</b> kullanın, <b>Leke Düzelt (T)</b> ve <b>Orijinali Geri Getir (R)</b> ile son dokunuşları yapıp <b>Kaydet</b> ile dışa aktarın.</li>
           </ol>
         </div>
 
@@ -1097,6 +1110,7 @@
             <li data-i18n-html="help_tip_4_html"><b>Doğal su dokusu:</b> Düz mavi suda onarılan noktaların yama gibi görünmemesi için <b>ISO Gren Eşleştirme</b> ayarını %60–80 aralığında tutun.</li>
             <li data-i18n-html="help_tip_5_html"><b>Baştan başlamayın:</b> Sonucun %98'i iyiyse Maskeye Dön yerine <b>Leke Bul (V)</b> ile gözden kaçanları yakalayıp doğrudan Sonrası veya Yan Yana görünümünde <b>Leke Düzelt (T)</b> ve <b>Orijinali Geri Getir (R)</b> fırçalarını kullanın (<b>Shift + [ / ]</b> sertlik, <b>Ctrl+Z / Ctrl+Y</b> geri al/yinele).</li>
             <li data-i18n-html="help_tip_6_html"><b>16-bit TIFF ve Lightroom:</b> Büyük TIFF dosyaları doğrudan diskten açılır ve <b>Son Açılanlar</b> menüsünde listelenir. Doğrudan bir fotoğrafla açıldığında (ör. Birlikte Aç veya Lightroom <i>Edit In → Gırgır</i>), <b>Orijinal dosyanın üzerine kaydet</b> seçeneği (<b>-Edit</b> dosyalarında otomatik işaretli) <b>Ctrl+S</b> ile 16-bit derinlik, ICC, XMP/IPTC ve EXIF bilgilerini koruyarak orijinal dosyayı güvenle günceller; <b>Ctrl+Shift+S</b> her zaman Farklı Kaydet açar.</li>
+            <li data-i18n-html="help_tip_7_html"><b>İki aşamalı su + özne temizliği:</b> Önce <b>Özneyi Koru (S)</b> ile suyu temizleyin, ardından <b>2. Tur Temizle</b> düğmesine basın. Yeni turda <b>Ters Çevir (Shift + I)</b> ile temiz suyu kilitleyip yalnızca özne üzerindeki lekeleri temizleyebilir veya <b>Shift + P</b> ile korumayı silmeden geçici olarak kapatabilirsiniz.</li>
           </ul>
         </div>
       </div>
@@ -1109,6 +1123,8 @@
           <div class="help-kbd-row"><span class="help-kbd">P</span><span data-i18n="help_sc_p">Koruma Fırçası (yeşil)</span></div>
           <div class="help-kbd-row"><span class="help-kbd">L</span><span data-i18n="help_sc_l">Koruma Kementi (Çokgen / Serbest)</span></div>
           <div class="help-kbd-row"><span class="help-kbd">S</span><span data-i18n="help_sc_s">Özneyi Koru (Yapay Zeka)</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">Shift + P</span><span data-i18n="help_sc_toggle_protect">Koruma maskesini geçici aç / kapat</span></div>
+          <div class="help-kbd-row"><span class="help-kbd">Shift + I</span><span data-i18n="help_sc_invert_protect">Koruma maskesini ters çevir (yalnızca özneyi temizle)</span></div>
           <div class="help-kbd-row"><span class="help-kbd">A</span><span data-i18n="help_sc_a">Ekleme Fırçası (kırmızı)</span></div>
           <div class="help-kbd-row"><span class="help-kbd">E</span><span data-i18n="help_sc_e">Silgi</span></div>
           <div class="help-kbd-row"><span class="help-kbd" data-i18n="help_kbd_alt_blob">Alt + Tık (Maske)</span><span data-i18n="help_sc_alt_blob">Tek tıkla lekeyi maskeden çıkar</span></div>
@@ -1146,7 +1162,7 @@
           <div>
             <div class="about-title-row">
               <h3 id="about-title" data-i18n="about_title">Gırgır Hakkında</h3>
-              <span id="about-version-pill" class="version-pill">v0.5.3</span>
+              <span id="about-version-pill" class="version-pill">v0.5.4</span>
             </div>
             <div class="creator-sub" data-i18n="brand_badge">Sualtı Stüdyosu</div>
           </div>
@@ -1183,7 +1199,7 @@
           </div>
           <div class="about-meta-item">
             <span class="about-meta-label" data-i18n="about_lbl_version">Sürüm</span>
-            <span id="about-version" class="about-meta-val">v0.5.3</span>
+            <span id="about-version" class="about-meta-val">v0.5.4</span>
           </div>
           <div class="about-meta-item about-meta-span">
             <span class="about-meta-label" data-i18n="about_lbl_accel">Hızlandırma</span>

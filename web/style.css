@@ -619,173 +619,6 @@ body {
   background: #1d2229;
 }
 
-/* First-open Welcome Wipe Splash & Interactive Before/After Stage */
-.welcome-splash {
-  position: absolute;
-  inset: 0;
-  z-index: 45;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: rgba(14, 16, 20, 0.94);
-  backdrop-filter: blur(10px);
-  opacity: 1;
-  transition: opacity 0.42s ease, transform 0.42s ease;
-}
-
-.welcome-splash.is-exiting {
-  opacity: 0;
-  transform: scale(1.02);
-  pointer-events: none;
-}
-
-.welcome-splash-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding: 18px 20px 14px;
-  border-radius: 12px;
-  background: var(--chrome-bg);
-  border: 1px solid var(--border);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
-  max-width: min(460px, calc(100% - 24px));
-  width: 100%;
-}
-
-.welcome-splash-brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-}
-
-.welcome-splash-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: #f4f7fa;
-  letter-spacing: -0.01em;
-}
-
-.welcome-splash-sub {
-  font-size: 11px;
-  color: var(--text-dim);
-  margin-left: auto;
-}
-
-.welcome-splash-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  font-size: 11px;
-  color: var(--text-faint);
-}
-
-.welcome-splash-credit {
-  color: var(--text-faint);
-}
-
-.ba-stage {
-  --wipe: 100%;
-  position: relative;
-  aspect-ratio: 1 / 1;
-  border-radius: 8px;
-  overflow: hidden;
-  background: #0d1117;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-  user-select: none;
-}
-
-.ba-stage-splash {
-  width: min(380px, 68vh, 100%);
-}
-
-.ba-stage-drop {
-  width: 210px;
-  height: 210px;
-  margin: 0 auto 14px;
-  cursor: ew-resize;
-}
-
-.ba-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-
-/* Left of --wipe = BEFORE, right of --wipe = AFTER (matches Split Compare) */
-.ba-after-wrap {
-  position: absolute;
-  inset: 0;
-  clip-path: inset(0 0 0 var(--wipe));
-  pointer-events: none;
-}
-
-.ba-divider {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: var(--wipe);
-  width: 2px;
-  transform: translateX(-1px);
-  background: #ffffff;
-  box-shadow: 0 0 10px rgba(79, 179, 255, 0.9), 0 0 2px #4fb3ff;
-  pointer-events: none;
-}
-
-.ba-divider-knob {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 22px;
-  height: 22px;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: rgba(18, 22, 28, 0.88);
-  border: 1.5px solid #4fb3ff;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
-}
-
-.ba-divider-knob-sm {
-  width: 14px;
-  height: 14px;
-}
-
-.ba-pill {
-  position: absolute;
-  top: 10px;
-  padding: 3px 8px;
-  border-radius: 5px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: #f2f6fa;
-  background: rgba(14, 18, 24, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  pointer-events: none;
-}
-
-.ba-pill-sm {
-  top: 6px;
-  padding: 2px 6px;
-  font-size: 9px;
-}
-
-.ba-pill-before { left: 10px; }
-.ba-pill-after { right: 10px; }
-.ba-pill-sm.ba-pill-before { left: 6px; }
-.ba-pill-sm.ba-pill-after { right: 6px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .welcome-splash { transition: none; }
-}
-
 .dropzone {
   width: 100%;
   height: 100%;
@@ -1139,6 +972,84 @@ body {
 .swatch-cyan { background: #22d3ee; }
 .swatch-green { background: #39ff14; }
 .swatch-bw { background: linear-gradient(135deg, #ffffff 50%, #111111 50%); }
+
+/* Protect Mask Toggle & Invert Row */
+.protect-ctrl-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.protect-ctrl-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.protect-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
+}
+
+.protect-ctrl-btn:hover:not(:disabled) {
+  background: var(--hover-bg);
+  color: var(--text-bright);
+}
+
+.protect-ctrl-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.protect-ctrl-btn .ico {
+  width: 12px;
+  height: 12px;
+}
+
+.protect-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  transition: background 0.12s, box-shadow 0.12s;
+}
+
+.protect-ctrl-btn.is-on {
+  background: rgba(52, 211, 153, 0.16);
+  border-color: rgba(52, 211, 153, 0.45);
+  color: #86efac;
+}
+
+.protect-ctrl-btn.is-on .protect-status-dot {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+}
+
+.protect-ctrl-btn.is-paused {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fcd34d;
+}
+
+.protect-ctrl-btn.is-paused .protect-status-dot {
+  background: #f59e0b;
+}
 
 /* Lightroom Round-Trip Save Back Toggle */
 .roundtrip-dock-row {

@@ -23,7 +23,8 @@ Varsayılan arayüz dili **Türkçe (`TR`)** olarak açılır; sağ üst köşed
 ### Özellikler
 - **Çok Ölçekli Backscatter Tespiti:** 3 ölçekli gölge-dengelemeli yerel medyan filtresi, yoğun partikül için iki aşamalı kurtarma, kırmızı kanal sualtı SNR birleştirmesi, otomatik flaş tonu kalibrasyonu, kenar/çizgi bastırma ve dönmeye duyarsız şekil filtreleriyle ince tozdan büyük bulanık lekelere kadar partikülleri ayırır; batık, mercan ve yüksek ISO dokusunu korur.
 - **Maske Renkleri (`O`):** Kırmızı, Camgöbeği (Cyan), Neon Yeşil ve Siyah-Beyaz maske görünümleri arasında geçiş yapın; turuncu/kırmızı mercanlarda ve bulanık suda seçimi netleştirir, 5× Damlalık büyütecine de yansır ve tercihiniz hatırlanır.
-- **Tek Tıkla Özneyi Koru (`S`), Koruma Kementi (`L`) ve Leke Kaldır (`Alt + Tık`):** Yerleşik `u2netp.onnx` (~4,4 MB, Apache-2.0) modeliyle özneyi otomatik koruyun, **Koruma Kementi (`L`)** ile karmaşık şekilleri çokgen veya serbest çizimle çevreleyin, maskede **`Alt + Tık`** yaparak istenmeyen lekenin tamamını yeşil iz bırakmadan doğrudan maskeden çıkarın.
+- **Çoklu Özne Koruması (`S`), Aç/Kapat (`Shift + P`), Ters Çevir (`Shift + I`), Koruma Kementi (`L`) ve Leke Kaldır (`Alt + Tık`):** Yerleşik `u2netp.onnx` (~4,4 MB, Apache-2.0) modeliyle hem ön plandaki hem arka plandaki özneleri (ör. kaplumbağa ve dalgıç) tek tıkla koruyun; koruma maskesini silmeden **`Shift + P`** ile geçici olarak açıp kapatın veya **`Shift + I`** ile ters çevirip yalnızca özne üzerindeki lekeleri temizleyin. **Koruma Kementi (`L`)** ile karmaşık şekilleri çevreleyin ve maskede **`Alt + Tık`** yaparak istenmeyen lekenin tamamını yeşil iz bırakmadan çıkarın.
+- **Tek Tıkla Sahne Profilleri ve 2. Tur Temizleme:** *Maske Ayarları*'nın üstündeki **İnce Silt**, **Dengeli** ve **Büyük Bokeh** profilleriyle sahneye uygun ayarları tek tıkla yükleyin. Temizleme sonrası **2. Tur Temizle** ile temizlenmiş görüntüyü yeni bir tespit turuna aktarırken orijinal fotoğrafı **Karşılaştır** ve **Orijinali Geri Getir (`R`)** için koruyun.
 - **Partikül Seç — Damlalık (`I`) ve Hariç Tutma (`Shift + Tık`):** Tek bir backscatter noktasına tıklayarak karedeki benzer tüm lekeleri otomatik seçer; `Shift + Tık` ile balık benekleri, kum taneleri veya kabarcıkları hariç tutar, `Alt + Tık` ile en parlak noktaya kaymadan tam tıkladığınız pikseli örnekler.
 - **Leke Bul (`V`), Yan Yana Görünüm ve Gezinme Haritası:** Temizleme sonrasında kaydedilen fotoğrafı etkilemeyen yüksek kontrastlı **Leke Bul (`V`)** önizlemesiyle (`4×–32×` kontrast şiddeti) gözden kaçan nokta ve haleleri yakalayın; **Karşılaştır** (sürgülü) yanında eşzamanlı **Yan Yana (2-Up)** görünümünü kullanın; **%150 ve üzeri** yakınlaştırmada sağ üstteki **Gezinme Haritası (Minimap)** üzerinden tıklayıp sürükleyerek gezinin.
 - **Fırça Sertliği / Yumuşatma (`Shift + [ / ]`) ile Rötuş (`T` / `R`):** Temizlenen sonuç üzerinde **Leke Düzelt (`T`)** ve **Orijinali Geri Getir (`R`)** fırçalarını `%0–100` yumuşatma/sertlik kontrolü, iç çekirdek imleci ve canlı önizlemeyle kullanın; hem maske hem rötuş düzenlemelerinde `Ctrl + Z` / `Ctrl + Y` (`Ctrl + Shift + Z`) desteklenir.
@@ -40,7 +41,10 @@ Varsayılan arayüz dili **Türkçe (`TR`)** olarak açılır; sağ üst köşed
 | **Partikül Seç (Damlalık)** | `I` | Bir backscatter noktasına tıklayarak renk, parlaklık ve boyuta göre benzer tüm lekeleri otomatik maskeler. **`Shift + Tık`** ile yanlış eşleşenleri (balık beneği, kum, kabarcık) hariç tutar; **`Alt + Tık`** ile en parlak noktaya kaymadan tam tıkladığınız pikseli örnekler. 5× büyüteç aktif maske rengini gösterir. |
 | **Koruma Fırçası** | `P` | Balık gözü, ince mercan uçları, kabarcık veya batık detaylarını yeşil boyayla temizleme dışında bırakır. |
 | **Koruma Kementi (Çokgen / Serbest)** | `L` | Karmaşık özne sınırlarını tek hamlede korur: **Tıklayarak** çokgen noktaları bırakın (ilk noktaya yaklaşınca parlayan halka ile kapanır) veya **sürükleyerek** serbest kement çizin. `Enter` / çift tık kapatır, `Backspace` son noktayı geri alır, `Esc` iptal eder, `Boşluk` çizim sırasında kaydırır. |
-| **Özneyi Koru (Yapay Zeka)** | `S` | Yerleşik U²-Net modeliyle dalgıç veya deniz canlıları üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur (~350 ms, CPU). |
+| **Özneyi Koru (Yapay Zeka)** | `S` | Yerleşik U²-Net modeliyle hem ön plandaki hem arka plandaki özneler (ör. kaplumbağa ve dalgıç) üzerine tek tıkla düzenlenebilir yeşil koruma maskesi oluşturur. |
+| **Koruma Maskesi Aç/Kapat & Ters Çevir** | `Shift + P` / `Shift + I` | **`Shift + P`** koruma maskesini silmeden geçici olarak devre dışı bırakıp tekrar açar (maske yoksa Özneyi Koru çalıştırır). **`Shift + I`** maskeyi ters çevirerek temizlenen suyu kilitler ve yalnızca özne üzerindeki lekeleri hedeflemenizi sağlar. |
+| **Hazır Sahne Profilleri** | *Maske Ayarları* | **İnce Silt**, **Dengeli** (varsayılan) ve **Büyük Bokeh** düğmeleriyle sahneye uygun hassasiyet, hale payı ve boyut eşiklerini tek tıkla uygular. |
+| **2. Tur Temizleme** | `2. Tur Temizle` (Alt Çubuk) | Temizlenmiş görüntüyü yeni bir tespit turuna aktarır; yeşil koruma maskesini ve gerçek orijinal fotoğrafı **Karşılaştır**, **Orijinali Geri Getir (`R`)** ve paylaşım için korur. |
 | **Ekleme Fırçası** | `A` | Otomatik tespitin gözden kaçırdığı partikül veya lekeleri kırmızı maskeye elle ekler. |
 | **Silgi** | `E` | **Koruma Fırçası (yeşil)**, **Ekleme Fırçası (kırmızı)**, **Koruma Kementi**, **Tek Tıkla Leke Kaldırma** ve **Özneyi Koru** düzenlemelerini siler. |
 | **Tek Tıkla Leke Kaldır** | `Alt + Tık` (Maske) | Maske görünümünde (Damlalık dışındaki araçlarda) bir lekeye `Alt + Tık` yaparak lekenin tamamını yeşil iz bırakmadan doğrudan maskeden çıkarır (+1 px hale önleyici genişletmeyle). `Ctrl + Z` ile geri alınabilir, **Silgi (`E`)** ile yeniden maskelenebilir. |
@@ -82,11 +86,11 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 ### Kullanım
 
 1. Sualtı fotoğrafınızı pencereye sürükleyip bırakın, **Fotoğraf Aç (`Ctrl + O`)** ile diskten seçin, **Fotoğraf Aç `▾`** menüsünden son açtığınız fotoğrafa dönün veya Windows'ta **Birlikte Aç → Gırgır** / Lightroom **Edit In** ile açın.
-2. **Maskeyi hazırlayın:** Otomatik tespitte **Hassasiyet** ayarını kullanın ya da **Partikül Seç (`I`)** ile benzer lekeleri yakalayın (`Shift + Tık` hariç tut). Turuncu/kırmızı mercanlarda **`O`** ile maske rengini değiştirin; yanlış tekil bir lekeyi **`Alt + Tık`** ile anında maskeden çıkarın.
+2. **Maskeyi hazırlayın:** İsterseniz üstteki **Sahne Profili** (**İnce Silt**, **Dengeli** veya **Büyük Bokeh**) düğmelerinden birini seçin, **Hassasiyet** ayarını düzenleyin ya da **Partikül Seç (`I`)** ile benzer lekeleri yakalayın (`Shift + Tık` hariç tut). Turuncu/kırmızı mercanlarda **`O`** ile maske rengini değiştirin; yanlış tekil bir lekeyi **`Alt + Tık`** ile anında maskeden çıkarın.
 3. **Özneyi koruyun:** **Koruma Fırçası (`P`)**, **Koruma Kementi (`L`)** veya **Özneyi Koru (`S`)** ile hassas alanları koruma altına alın.
-4. **Temizleyin ve ince rötuş yapın:** **Temizle** düğmesine basın; **Karşılaştır** veya **Yan Yana (2-Up)** görünümünde inceleyin. **Leke Bul (`V`)** ile gözden kaçan noktaları görün, **Leke Düzelt (`T`)** ve **Orijinali Geri Getir (`R`)** fırçalarıyla (`Shift + [ / ]` sertlik) son dokunuşları yapın.
+4. **Temizleyin, 2. tur ve ince rötuş:** **Temizle** düğmesine basın; **Karşılaştır** veya **Yan Yana (2-Up)** görünümünde inceleyin. İki aşamalı temizlik için **2. Tur Temizle** düğmesine basıp **`Shift + I`** (Ters Çevir) ile temiz suyu kilitleyip yalnızca özne üzerindeki lekeleri temizleyin (ya da **`Shift + P`** ile korumayı silmeden geçici kapatın). **Leke Bul (`V`)** ile gözden kaçan noktaları görün, **Leke Düzelt (`T`)** ve **Orijinali Geri Getir (`R`)** fırçalarıyla (`Shift + [ / ]` sertlik) son dokunuşları yapın.
 5. **Kaydedin:** **`Ctrl + S`** veya **Kaydet** ile dışa aktarın (Lightroom `-Edit` dosyalarında kutu işaretliyken orijinal dosyanın üzerine güvenle kaydeder; **`Ctrl + Shift + S`** her zaman Farklı Kaydet açar).
-6. *(İsteğe bağlı)* Açılış bildirim kartından, dışa aktarma sonrası pencereden veya üst çubuktaki **Geliştirmeye Destek Ol** bölümünden öncesi/sonrası fotoğraflarınızı paylaşarak ücretsiz yapay zeka modelinin eğitimine katkıda bulunabilirsiniz.
+6. *(İsteğe bağlı)* Açılış bildirim kartından, dışa aktarma sonrası pencereden veya üst çubuktaki **Fotoğraf Paylaş** bölümünden öncesi/sonrası fotoğraflarınızı paylaşarak ücretsiz yapay zeka modelinin eğitimine katkıda bulunabilirsiniz.
 
 ### Klavye Kısayolları
 
@@ -102,6 +106,8 @@ Python, komut satırı veya ek araç kurmanıza gerek yoktur:
 | `P` | Koruma Fırçası (yeşil — batık, balık gözü ve mercanı koru) |
 | `L` | Koruma Kementi (çokgen tıklama / serbest sürükleme; `Enter`/çift tık kapat, `Backspace` geri, `Esc` iptal) |
 | `S` | Özneyi Koru (yerleşik U²-Net modeliyle otomatik yeşil koruma maskesi) |
+| `Shift + P` | Koruma maskesini silmeden geçici olarak aç / kapat *(yoksa Özneyi Koru çalıştırır)* |
+| `Shift + I` | Koruma maskesini ters çevir *(suyu kilitleyip yalnızca özneyi temizlemek için ideal)* |
 | `A` | Ekleme Fırçası (kırmızı — gözden kaçan lekeleri ekle) |
 | `E` | Silgi (elle ve otomatik eklenen maske ve koruma düzenlemelerini sil) |
 | `Alt + Tık` (Maske görünümünde) | Tek tıkla lekeyi maskeden çıkar |
@@ -162,7 +168,8 @@ The default interface language is **Turkish (`TR`)**; click **`TR | EN`** in the
 ### Features
 - **Multi-Scale Backscatter Detection:** Combines a 3-scale shadow-lifted local median filter, conditional 2-pass dense-snow recovery, red-channel underwater SNR fusion, auto-calibrated strobe tint, ridge suppression, and rotation-invariant shape filtering to isolate fine silt through large soft bokeh while preserving wrecks, coral, and high-ISO grain.
 - **Mask Overlay Colors (`O`):** Cycle between **Red**, **Cyan**, **Neon Green**, and **Pure B&W** mask views for instant contrast over warm corals and murky water — persisted in preferences and mirrored inside the 5× Eyedropper Loupe.
-- **Auto-Protect (`S`), Lasso Protect (`L`) & Click-to-Remove Blob (`Alt + Click`):** Protect divers and marine life in one click with bundled `u2netp.onnx` (~4.4 MB, Apache-2.0), trace complex subjects with the hybrid **Polygon / Freehand Lasso (`L`)**, and **`Alt + Click`** any masked blob to remove the entire connected component cleanly without leftover green blotches.
+- **Multi-Subject Auto-Protect (`S`), Toggle (`Shift + P`), Invert (`Shift + I`), Lasso (`L`) & Click-to-Remove Blob (`Alt + Click`):** Protect both foreground and background subjects (e.g. a turtle and a diver) in one click with bundled `u2netp.onnx` (~4.4 MB, Apache-2.0). Temporarily pause/resume protection without deleting your mask using **`Shift + P`**, or **`Shift + I`** to invert and clean specks on the subject only. Trace complex edges with **Lasso Protect (`L`)**, and **`Alt + Click`** any masked blob to remove the entire connected component cleanly without leftover green blotches.
+- **1-Click Scene Presets & 2nd-Pass Iterative Cleaning:** Apply **Fine Silt**, **Balanced**, or **Large Bokeh** presets at the top of *Mask Controls* in one click. After cleaning, click **2nd Pass** to run a fresh detection pass on the cleaned result while preserving the true original for **Compare** and **Restore (`R`)**.
 - **Pick Spot — Eyedropper (`I`) & Negative Exclusions (`Shift + Click`):** Click one backscatter speck to match all similar spots across the frame; `Shift + Click` fish spots, sand grains, or bubbles to exclude false positives, or `Alt + Click` to sample the exact pixel without snapping.
 - **Speck Finder (`V`), 2-Up Side-by-Side View & High-Zoom Minimap:** Reveal missed specks and faint halos with the non-destructive **Speck Finder (`V`)** high-pass contrast boost (`4×–32×` gain slider), compare in **Split** or synchronized **2-Up Side-by-Side** view, and navigate smoothly with the top-right **Minimap** whenever zoomed in `>= 150%`.
 - **Brush Hardness / Feather (`Shift + [ / ]`) for Post-Clean Retouching (`T` / `R`):** Fine-tune **Touch-Up (`T`)** and **Restore (`R`)** brushes with `0–100%` C¹ smoothstep hardness/feathering, inner core cursor ring, and live feathered preview — backed by `Ctrl + Z` / `Ctrl + Y` (`Ctrl + Shift + Z`) Undo/Redo across both mask and retouch workflows.
@@ -179,7 +186,10 @@ The default interface language is **Turkish (`TR`)**; click **`TR | EN`** in the
 | **Pick Spot (Eyedropper)** | `I` | Click a backscatter speck to match all similar spots by luminance jump, strobe tint, background brightness, and size. **`Shift + Click`** adds negative exclusions (fish spots, sand, bubbles); **`Alt + Click`** samples the exact pixel without snapping. The 5× loupe mirrors the active mask color. |
 | **Protect Brush** | `P` | Paint green over fish eyes, delicate coral tips, bubbles, or wreck details to keep them strictly untouched. |
 | **Lasso Protect (Polygon / Freehand)** | `L` | Trace complex subjects in one pass: **click** to drop polygon vertices (glowing snap ring closes on the first vertex) or **drag** to draw freehand. `Enter` / double-click commits, `Backspace` removes the last vertex, `Esc` cancels, and `Space` pans mid-polygon. |
-| **Auto-Protect Subject (AI)** | `S` | Generates an editable green Protect mask over divers and marine life using bundled `u2netp.onnx` (~350 ms on CPU). |
+| **Auto-Protect Subject (AI)** | `S` | Generates an editable green Protect mask over both foreground and background subjects (e.g. a turtle and a diver) using bundled `u2netp.onnx`. |
+| **Protect Mask Toggle & Invert** | `Shift + P` / `Shift + I` | **`Shift + P`** pauses or resumes the protect mask without deleting it (runs Auto-Protect if none exists). **`Shift + I`** inverts the mask to lock clean water and target specks on the subject only. |
+| **Scene Presets** | *Mask Controls* | 1-click **Fine Silt**, **Balanced** (default), and **Large Bokeh** presets that dial in sensitivity, halo margin, and size thresholds for the scene. |
+| **2nd-Pass Cleaning** | `2nd Pass` (Footer) | Promotes the Pass-1 cleaned result as the input for a fresh detection pass while keeping your green protect mask and the true original intact for **Compare**, **Restore (`R`)**, and donations. |
 | **Add Brush** | `A` | Paint red over missed backscatter specks or blobs to include them in healing. |
 | **Eraser** | `E` | Erase strokes across Protect (green), Add (red), Lasso, Click-to-Remove exclusions, and Auto-Protect masks. |
 | **Click-to-Remove Blob** | `Alt + Click` (Mask) | In Mask view (any tool except Eyedropper), `Alt + Click` a masked speck or blob to remove the entire connected component cleanly into a hidden exclusion layer (+1 px anti-fringe dilation, zero leftover green blotches). Undoable via `Ctrl + Z` and erasable via **Eraser (`E`)**. |
@@ -221,11 +231,11 @@ No Python, command line, or extra tools required:
 ### How to Use
 
 1. Drag and drop your underwater photo into the window, click **Open Photo (`Ctrl + O`)** to load straight from disk, pick from **Open Photo `▾` Recent Photos**, or launch via **Open With → Gırgır** / Lightroom **Edit In**.
-2. **Build the mask:** Tune **Sensitivity** for auto-detection, or use **Pick Spot (`I`)** to match similar specks (`Shift + Click` to exclude). Press **`O`** to switch mask overlay color on warm corals, or **`Alt + Click`** any unwanted blob to drop it cleanly.
+2. **Build the mask:** Pick a **Scene Preset** (**Fine Silt**, **Balanced**, or **Large Bokeh**), tune **Sensitivity**, or use **Pick Spot (`I`)** to match similar specks (`Shift + Click` to exclude). Press **`O`** to switch mask overlay color on warm corals, or **`Alt + Click`** any unwanted blob to drop it cleanly.
 3. **Protect your subject:** Run **Auto-Protect (`S`)**, trace complex edges with **Lasso Protect (`L`)**, or brush with **Protect (`P`)**.
-4. **Clean & refine:** Click **Clean Backscatter**, inspect in **Compare** or **2-Up Side-by-Side** view, toggle **Speck Finder (`V`)** to spot missed specks, and refine with **Touch-Up (`T`)** or **Restore (`R`)** (`Shift + [ / ]` hardness).
+4. **Clean, 2nd pass & refine:** Click **Clean Backscatter** and inspect in **Compare** or **2-Up Side-by-Side** view. For two-stage cleaning, click **2nd Pass** and press **`Shift + I`** (Invert) to lock the clean water and clean only the subject (or **`Shift + P`** to pause protection without deleting the mask). Toggle **Speck Finder (`V`)** to spot missed specks, and refine with **Touch-Up (`T`)** or **Restore (`R`)** (`Shift + [ / ]` hardness).
 5. **Save:** Press **`Ctrl + S`** or click **Save** (atomically saves back over Lightroom `-Edit` files when checked; **`Ctrl + Shift + S`** always opens Save As).
-6. *(Optional)* Use the startup support notification card, post-export dialog, or **Support Development** in the top bar to share resized training pairs — anonymous or credited on the **Thanks** tab.
+6. *(Optional)* Use the startup support notification card, post-export dialog, or **Share Photos** in the top bar to share resized training pairs — anonymous or credited on the **Thanks** tab.
 
 ### Keyboard Shortcuts
 
@@ -236,6 +246,8 @@ No Python, command line, or extra tools required:
 | `Ctrl + Shift + S` | Always open Save As |
 | `Ctrl + 0` / `Ctrl + 1` *(or `0` / `1`)* | Fit to screen / 100% zoom |
 | `S` | Auto-Protect Subject (automatic green protect mask via bundled U²-Net) |
+| `Shift + P` | Toggle protect mask on / off without deleting *(runs Auto-Protect if none exists)* |
+| `Shift + I` | Invert protect mask *(lock the water and clean only the subject — ideal for a 2nd pass)* |
 | `I` | Pick Spot (eyedropper — highlight all matching spots) |
 | `Shift + Click` (with `I`) | Negative Eyedropper (exclude fish spots, sand, or bubbles) |
 | `Alt + Click` (with `I`) | Exact pixel sample (disable peak snapping) |
@@ -284,7 +296,7 @@ $env:PYTHONPATH = "src"
 .\.venv\Scripts\pytest.exe -v
 ```
 
-**Publishing a New Release (Maintainer):** Push a tag starting with `v` (e.g., `v0.5.0`) or publish a Release on GitHub. GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) automatically runs all tests, builds **`Girgir-Setup.exe`** (Inno Setup) and **`Girgir-v<ver>-Windows-Portable.zip`** with your repo metadata baked in, and attaches both to the Release page.
+**Publishing a New Release (Maintainer):** Push a tag starting with `v` (e.g., `v0.5.4`) or publish a Release on GitHub. GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) automatically runs all tests, builds **`Girgir-Setup.exe`** (Inno Setup), **`Girgir-v<ver>-Windows-Portable.zip`**, and **`Girgir-v<ver>-macOS-arm64-Beta.dmg`** (Beta, unsigned) with your repo metadata baked in, and attaches them to the Release page.
 
 ### License
 - **Gırgır:** MIT License — © 2026 **Hakkı Alp Tekin** — see [`LICENSE`](LICENSE).

@@ -1707,12 +1707,6 @@ def test_static_assets_prevent_stale_webview_cache():
         assert r_asset.status_code == 200
         assert "no-store" in r_asset.headers.get("cache-control", "")
 
-    for img_asset in ("/static/assets/welcome_before.jpg", "/static/assets/welcome_after.jpg"):
-        r_img = client.get(img_asset)
-        assert r_img.status_code == 200
-        assert r_img.headers["content-type"].startswith("image/jpeg")
-        assert len(r_img.content) > 10_000
-
 
 def test_atomic_save_inplace_and_tiff_metadata_preservation(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("BACKSCATTER_DATA_DIR", str(tmp_path / "data"))
@@ -2032,6 +2026,42 @@ def test_commit_second_pass_preserves_original_and_redetects():
         json={"sensitivity": 0.65, "halo_px": 2, "method": "telea"},
     )
     assert r_heal2.status_code == 200
+
+
+def test_protect_mask_invert_targets_subject_only():
+    """Verify toggling/inverting protect_mask enables 2-pass water-then-subject cleaning."""
+    h, w = 240, 320
+    img = np.full((h, w, 3), [0.05, 0.22, 0.32], dtype=np.float32)
+    # One backscatter spot inside the subject region and one out in open water
+    cv2.circle(img, (80, 120), 6, (0.90, 0.92, 0.94), -1)   # water spot
+    cv2.circle(img, (220, 120), 6, (0.90, 0.92, 0.94), -1)  # subject spot
+
+    det = ClassicalBackscatterDetector().detect(img)
+    subj_protect = np.zeros((h, w), dtype=np.uint8)
+    subj_protect[60:180, 160:280] = 255  # covers the subject spot at (220, 120)
+    inverted_protect = 255 - subj_protect
+
+    healer = BackscatterHealer()
+    params = MaskParams(sensitivity=0.55, halo_px=2)
+
+    # 1. Normal protect: heals water spot only; subject stays bit-for-bit untouched
+    mask_water, _ = build_mask(det.prob_map, det.bg_luma, params, protect_mask=subj_protect)
+    healed_water, _ = healer.heal(img, mask_water, params=HealParams(method="telea"), protect_mask=subj_protect)
+    assert float(np.max(np.abs(healed_water[subj_protect > 127] - img[subj_protect > 127]))) == 0.0
+    assert float(np.mean(np.abs(healed_water[115:126, 75:86] - img[115:126, 75:86]))) > 0.20
+
+    # 2. Inverted protect: locks open water bit-for-bit and cleans ONLY the subject spot
+    mask_subj, _ = build_mask(det.prob_map, det.bg_luma, params, protect_mask=inverted_protect)
+    healed_subj, _ = healer.heal(img, mask_subj, params=HealParams(method="telea"), protect_mask=inverted_protect)
+    assert float(np.max(np.abs(healed_subj[inverted_protect > 127] - img[inverted_protect > 127]))) == 0.0
+    assert float(np.mean(np.abs(healed_subj[115:126, 215:226] - img[115:126, 215:226]))) > 0.20
+
+    # 3. Protect paused (None): cleans both water and subject spots
+    mask_all, _ = build_mask(det.prob_map, det.bg_luma, params, protect_mask=None)
+    healed_all, _ = healer.heal(img, mask_all, params=HealParams(method="telea"), protect_mask=None)
+    assert float(np.mean(np.abs(healed_all[115:126, 75:86] - img[115:126, 75:86]))) > 0.20
+    assert float(np.mean(np.abs(healed_all[115:126, 215:226] - img[115:126, 215:226]))) > 0.20
+
 
 
 

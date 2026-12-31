@@ -18,6 +18,8 @@
     cleanedImg: null,
     maskImg: null,
     passCount: 1,
+    protectEnabled: true,
+    hasProtectMask: false,
 
     // Offscreen brush canvases at preview resolution
     protectCanvas: document.createElement("canvas"),
@@ -261,6 +263,7 @@
     renderPhotoMeta();
     renderSampleChips();
     syncFloatingContextDock();
+    syncProtectMaskControls();
     renderAccelStatus();
     updateCoverageWarning(state.lastCoveragePct);
     renderUpdateBanner();
@@ -902,11 +905,13 @@
     state.origImg = await loadImg(data.original_url);
     state.maskBaseImg = state.origImg;
     state.passCount = 1;
+    state.protectEnabled = true;
 
     $("dropzone").classList.add("hidden");
     stage.classList.remove("hidden");
     $("btn-heal").disabled = false;
     $("btn-auto-protect").disabled = !state.subjectProtectAvailable;
+    syncProtectMaskControls();
     $("post-pass-row").classList.add("hidden");
     $("btn-export").disabled = true;
     $("btn-export-mask").disabled = false;
@@ -1143,7 +1148,7 @@
 
   // ---------- Params & Live Mask Fetching ----------
   function buildMergedProtectB64() {
-    const hasProtect = canvasHasPixels(state.protectCanvas);
+    const hasProtect = state.protectEnabled && canvasHasPixels(state.protectCanvas);
     const hasBlobExcl = canvasHasPixels(state.blobExcludeCanvas);
     if (!hasProtect && !hasBlobExcl) return null;
     if (hasProtect && !hasBlobExcl) return state.protectCanvas.toDataURL("image/png");
@@ -1433,6 +1438,7 @@
       setViewMode("mask");
       syncFooterDock();
       syncUndoRedoButtons();
+      syncProtectMaskControls();
       await requestMaskUpdate();
       setStatus(t("status_second_pass", { n: state.passCount, ms: data.detect_ms }));
     } catch (err) {
@@ -2812,10 +2818,12 @@
         if (maskSrc) {
           ctx.drawImage(maskSrc, state.panX, state.panY, drawW, drawH);
         }
-        ctx.save();
-        ctx.globalAlpha = 0.25;
-        ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
-        ctx.restore();
+        if (state.protectEnabled) {
+          ctx.save();
+          ctx.globalAlpha = 0.25;
+          ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
+          ctx.restore();
+        }
         ctx.save();
         ctx.globalAlpha = 0.6;
         ctx.drawImage(state.addCanvas, state.panX, state.panY, drawW, drawH);
@@ -2827,10 +2835,12 @@
           ctx.drawImage(maskSrc, state.panX, state.panY, drawW, drawH);
           ctx.restore();
         }
-        ctx.save();
-        ctx.globalAlpha = 0.45;
-        ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
-        ctx.restore();
+        if (state.protectEnabled) {
+          ctx.save();
+          ctx.globalAlpha = 0.45;
+          ctx.drawImage(state.protectCanvas, state.panX, state.panY, drawW, drawH);
+          ctx.restore();
+        }
 
         ctx.save();
         ctx.globalAlpha = 0.40;
@@ -3099,6 +3109,7 @@
     if (snap.blobExclude) {
       state.blobExcludeCanvas.getContext("2d").putImageData(snap.blobExclude, 0, 0);
     }
+    syncProtectMaskControls();
     scheduleMaskUpdate(10, true);
     render();
   }
@@ -3126,6 +3137,8 @@
     fillPoly(state.protectCanvas, "rgba(52, 211, 153, 1)", false);
     fillPoly(state.addCanvas, "rgba(0, 0, 0, 1)", true);
     fillPoly(state.blobExcludeCanvas, "rgba(0, 0, 0, 1)", true);
+    state.protectEnabled = true;
+    syncProtectMaskControls();
     clearLasso();
     scheduleMaskUpdate(15, true);
     render();
@@ -3300,9 +3313,82 @@
     state.protectCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     state.addCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
     state.blobExcludeCanvas.getContext("2d").clearRect(0, 0, state.prevW, state.prevH);
+    state.protectEnabled = true;
+    syncProtectMaskControls();
     scheduleMaskUpdate(10, true);
     render();
   });
+
+  function syncProtectMaskControls() {
+    const toggleBtn = $("btn-toggle-protect");
+    const toggleLbl = $("btn-toggle-protect-label");
+    const invertBtn = $("btn-invert-protect");
+    if (!toggleBtn || !toggleLbl || !invertBtn) return;
+
+    const has = !!(state.sessionId && canvasHasPixels(state.protectCanvas));
+    state.hasProtectMask = has;
+
+    toggleBtn.disabled = !state.sessionId || (!has && !state.subjectProtectAvailable);
+    toggleBtn.classList.toggle("is-on", has && state.protectEnabled);
+    toggleBtn.classList.toggle("is-paused", has && !state.protectEnabled);
+    toggleLbl.textContent = t(has && state.protectEnabled ? "protect_state_on" : "protect_state_off");
+
+    invertBtn.disabled = !has;
+  }
+
+  function toggleProtectMask() {
+    if (!state.sessionId) return;
+    if (!canvasHasPixels(state.protectCanvas)) {
+      if (state.subjectProtectAvailable) {
+        runAutoProtect();
+      } else {
+        setStatus(t("status_protect_empty"));
+      }
+      return;
+    }
+    state.protectEnabled = !state.protectEnabled;
+    syncProtectMaskControls();
+    if (state.viewMode !== "mask") setViewMode("mask");
+    render();
+    scheduleMaskUpdate(10, true);
+    setStatus(t(state.protectEnabled ? "status_protect_resumed" : "status_protect_paused"));
+  }
+
+  function invertProtectMask() {
+    if (!state.sessionId) return;
+    if (!canvasHasPixels(state.protectCanvas)) {
+      setStatus(t("status_protect_empty"));
+      return;
+    }
+    pushUndo();
+    const pCtx = state.protectCanvas.getContext("2d");
+    const imgData = pCtx.getImageData(0, 0, state.prevW, state.prevH);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const invA = 255 - d[i + 3];
+      if (invA > 0) {
+        d[i] = 52;
+        d[i + 1] = 211;
+        d[i + 2] = 153;
+        d[i + 3] = invA;
+      } else {
+        d[i] = 0;
+        d[i + 1] = 0;
+        d[i + 2] = 0;
+        d[i + 3] = 0;
+      }
+    }
+    pCtx.putImageData(imgData, 0, 0);
+    state.protectEnabled = true;
+    syncProtectMaskControls();
+    setViewMode("mask");
+    render();
+    scheduleMaskUpdate(10, true);
+    setStatus(t("status_protect_inverted"));
+  }
+
+  $("btn-toggle-protect").addEventListener("click", toggleProtectMask);
+  $("btn-invert-protect").addEventListener("click", invertProtectMask);
 
   async function runAutoProtect() {
     if (!state.sessionId || !state.subjectProtectAvailable || state.autoProtectBusy) return;
@@ -3337,6 +3423,8 @@
       pCtx.globalCompositeOperation = "source-over";
       pCtx.drawImage(im, 0, 0, state.prevW, state.prevH);
       pCtx.restore();
+      state.protectEnabled = true;
+      syncProtectMaskControls();
 
       const aCtx = state.addCanvas.getContext("2d");
       aCtx.save();
@@ -3380,6 +3468,7 @@
     };
 
     if (state.tool === "protect") {
+      state.protectEnabled = true;
       drawOn(state.protectCanvas, "rgba(52, 211, 153, 1)", false);
       drawOn(state.addCanvas, "rgba(0,0,0,1)", true);
       drawOn(state.blobExcludeCanvas, "rgba(0,0,0,1)", true);
@@ -3692,6 +3781,7 @@
       if (POST_TOOLS.includes(state.tool)) {
         commitPostCleanStroke();
       } else {
+        syncProtectMaskControls();
         scheduleMaskUpdate(20, true);
       }
     }
@@ -4167,6 +4257,12 @@
       setBrushHardness(state.brushHardness - 10, { showHud: true });
     } else if (e.shiftKey && (e.key === "}" || e.key === "]")) {
       setBrushHardness(state.brushHardness + 10, { showHud: true });
+    } else if (e.shiftKey && lowerKey === "p") {
+      e.preventDefault();
+      toggleProtectMask();
+    } else if (e.shiftKey && lowerKey === "i") {
+      e.preventDefault();
+      invertProtectMask();
     } else if (lowerKey === "h") {
       setTool("pan");
     } else if (lowerKey === "i") {
@@ -4290,166 +4386,6 @@
   window.addEventListener("pagehide", sendClientGoodbye);
   window.addEventListener("beforeunload", sendClientGoodbye);
 
-  // ---------- First-Open Welcome Wipe Animation & Dropzone Preview ----------
-  let _dismissSplashFn = null;
-  let _dropBaRaf = null;
-  let _dropBaHover = false;
-
-  function dismissWelcomeSplash() {
-    if (typeof _dismissSplashFn === "function") {
-      const fn = _dismissSplashFn;
-      _dismissSplashFn = null;
-      fn();
-    }
-  }
-
-  function runWelcomeSplash() {
-    const splash = $("welcome-splash");
-    const stage = $("welcome-splash-stage");
-    if (!splash || !stage) return Promise.resolve();
-    if (localStorage.getItem("girgir_welcome_anim_seen")) return Promise.resolve();
-    localStorage.setItem("girgir_welcome_anim_seen", "1");
-
-    const reduceMotion =
-      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion) return Promise.resolve();
-
-    stage.style.setProperty("--wipe", "100%");
-    splash.classList.remove("hidden", "is-exiting");
-
-    return new Promise((resolve) => {
-      let done = false;
-      let rafId = null;
-      let holdTimer = null;
-      let exitTimer = null;
-
-      const onKey = (e) => {
-        if (e.key === "Escape" || e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          finish(true);
-        }
-      };
-
-      const finish = (immediate = false) => {
-        if (done) return;
-        done = true;
-        _dismissSplashFn = null;
-        if (rafId) cancelAnimationFrame(rafId);
-        if (holdTimer) clearTimeout(holdTimer);
-        if (exitTimer) clearTimeout(exitTimer);
-        window.removeEventListener("keydown", onKey);
-        if (immediate) {
-          splash.classList.add("hidden");
-          splash.classList.remove("is-exiting");
-          resolve();
-          return;
-        }
-        splash.classList.add("is-exiting");
-        exitTimer = setTimeout(() => {
-          splash.classList.add("hidden");
-          splash.classList.remove("is-exiting");
-          resolve();
-        }, 420);
-      };
-
-      _dismissSplashFn = () => finish(true);
-      $("btn-skip-splash")?.addEventListener("click", () => finish(true), { once: true });
-      splash.addEventListener(
-        "click",
-        (e) => {
-          if (e.target === splash) finish(true);
-        },
-        { once: true }
-      );
-      window.addEventListener("keydown", onKey);
-
-      // Wait briefly for both images to decode before starting the sweep
-      const imgs = Array.from(stage.querySelectorAll("img"));
-      const imgsReady = Promise.all(
-        imgs.map((im) =>
-          im.complete
-            ? Promise.resolve()
-            : new Promise((res) => {
-                im.addEventListener("load", res, { once: true });
-                im.addEventListener("error", res, { once: true });
-              })
-        )
-      );
-      const timeoutFallback = new Promise((res) => setTimeout(res, 1500));
-
-      Promise.race([imgsReady, timeoutFallback]).then(() => {
-        if (done) return;
-        holdTimer = setTimeout(() => {
-          if (done) return;
-          const dur = 1450;
-          const t0 = performance.now();
-          const step = (now) => {
-            if (done) return;
-            const u = Math.min(1, (now - t0) / dur);
-            const eased = u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
-            stage.style.setProperty("--wipe", `${((1 - eased) * 100).toFixed(2)}%`);
-            if (u < 1) {
-              rafId = requestAnimationFrame(step);
-            } else {
-              holdTimer = setTimeout(() => finish(false), 950);
-            }
-          };
-          rafId = requestAnimationFrame(step);
-        }, 550);
-      });
-    });
-  }
-
-  function initDropzoneBaPreview() {
-    const ba = $("drop-ba-stage");
-    const dz = $("dropzone");
-    if (!ba || !dz) return;
-    const reduceMotion =
-      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    ba.addEventListener("pointerenter", () => {
-      _dropBaHover = true;
-    });
-    ba.addEventListener("pointerleave", () => {
-      _dropBaHover = false;
-    });
-    ba.addEventListener("pointermove", (e) => {
-      const r = ba.getBoundingClientRect();
-      if (r.width <= 0) return;
-      const pct = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
-      ba.style.setProperty("--wipe", `${pct.toFixed(1)}%`);
-    });
-
-    if (reduceMotion) {
-      ba.style.setProperty("--wipe", "50%");
-      return;
-    }
-
-    const tStart = performance.now();
-    const tick = (now) => {
-      // Stop loop completely while a photo is loaded (zero idle CPU)
-      if (!dz.classList.contains("hidden") && !document.hidden) {
-        if (!_dropBaHover) {
-          const s = (now - tStart) / 1000.0;
-          const pct = 50 + 34 * Math.sin(s * 1.15);
-          ba.style.setProperty("--wipe", `${pct.toFixed(1)}%`);
-        }
-      }
-      _dropBaRaf = requestAnimationFrame(tick);
-    };
-    _dropBaRaf = requestAnimationFrame(tick);
-  }
-
-  function maybeShowStartupNotice() {
-    // Show first-launch AI training privacy & opt-out notice once;
-    // show the compact ML support notification card on every app open.
-    if (!localStorage.getItem("girgir_onboarding_seen")) {
-      openWelcomeConsentModal();
-    } else {
-      setTimeout(showMlSupportToast, 600);
-    }
-  }
-
   // Boot with Turkish default (or saved preference)
   window.I18N.applyDomTranslations();
   renderPhotoMeta();
@@ -4460,24 +4396,26 @@
   renderSampleChips();
   syncFloatingContextDock();
   syncFooterDock();
+  syncProtectMaskControls();
   refreshStatus();
   refreshRecentFiles();
   checkForUpdates();
-  initDropzoneBaPreview();
 
   // Auto-open photo passed via command line / "Open With -> Gırgır" / Lightroom Edit In
   fetch("/api/startup-file")
     .then((r) => (r.ok ? r.json() : null))
     .then((data) => {
       if (data && data.path) {
-        dismissWelcomeSplash();
         openLocalPath(data.path, { launchedFromArg: !!data.launched_from_arg });
-        maybeShowStartupNotice();
-      } else {
-        runWelcomeSplash().then(maybeShowStartupNotice);
       }
     })
-    .catch(() => {
-      runWelcomeSplash().then(maybeShowStartupNotice);
-    });
+    .catch(() => {});
+
+  // Show first-launch AI training privacy & opt-out notice once;
+  // show the compact ML support notification card on every app open.
+  if (!localStorage.getItem("girgir_onboarding_seen")) {
+    openWelcomeConsentModal();
+  } else {
+    setTimeout(showMlSupportToast, 600);
+  }
 })();

@@ -1,0 +1,20 @@
+Girgir v0.5.4 - 2026-12-31
+===========================
+
+Note for v0.4.x / v0.5.x Windows users:
+You can update directly from inside the app using the 1-click "Update Now / Simdi Guncelle" banner.
+
+Added:
+- Protect Mask Toggle (Shift + P): Pause or resume your green protect mask without deleting it (runs Auto-Protect if no mask exists).
+- Protect Mask Invert (Shift + I): Losslessly invert the protect mask — ideal after 2nd Pass to lock the clean water and clean only specks on the subject.
+
+Changed:
+- Cleaner Start Screen: Removed the small in-app welcome wipe splash and dropzone preview (the full-size Before/After showcase stays in README.md).
+- Updated Help Modal & README (TR/EN): Documented Protect Mask Toggle/Invert, 1-Click Scene Presets (Fine Silt / Balanced / Large Bokeh), 2nd-Pass Cleaning, multi-subject Auto-Protect, and the two-pass water + subject workflow.
+
+macOS Apple Silicon (BETA / Unsigned) Install Note:
+This macOS release is currently in BETA and is not notarized with an Apple Developer ID yet.
+After dragging Girgir.app into Applications, if Gatekeeper blocks first launch ("cannot verify" / "is damaged"), run once in Terminal:
+  xattr -cr /Applications/Girgir.app
+(Or allow it in System Settings -> Privacy & Security -> Open Anyway.)
+1-click in-app self-update is Windows-only for now; macOS opens the Releases page for the latest .dmg.

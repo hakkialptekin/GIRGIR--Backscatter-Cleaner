@@ -2,6 +2,20 @@
 
 All notable changes to **Gırgır** are documented here. Past source snapshots, installers (`Girgir-Setup.exe`), and versioned portable archives (`Girgir-v<ver>-Windows-Portable.zip`) are preserved on GitHub Releases.
 
+## [0.5.4] - 2026-12-31
+
+### Added
+- **Protect Mask Toggle (`Shift + P`) & Invert (`Shift + I`):** Added compact toggle and invert controls inside *Mask Controls* (`web/index.html`, `web/style.css`, `web/app.js`, `web/i18n.js`). Pause/resume your green protect mask without deleting it, or invert it after a 2nd Pass to lock the clean water and target remaining specks on the subject only.
+
+### Changed
+- **Cleaner Start Screen (Removed In-App Welcome Wipe):** Removed the small in-app welcome wipe splash and dropzone preview (`web/assets/` removed) so the dropzone stays focused; the full-size Before/After GIF & side-by-side showcase remains at the top of `README.md`.
+- **Updated Help Modal & Bilingual README (`web/index.html`, `web/i18n.js`, `README.md`):** Documented Protect Mask Toggle (`Shift + P`) & Invert (`Shift + I`), 1-Click Scene Presets (`İnce Silt / Fine Silt`, `Dengeli / Balanced`, `Büyük Bokeh / Large Bokeh`), 2nd-Pass Iterative Cleaning (`2. Tur Temizle / 2nd Pass`), multi-subject Auto-Protect, and the two-pass water + subject workflow in both Turkish and English.
+
+### Tests
+- Added `test_protect_mask_invert_targets_subject_only` (`40` passing tests total).
+
+---
+
 ## [0.5.3] - 2026-12-30
 
 ### Added
